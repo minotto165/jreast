@@ -7,6 +7,22 @@ info:
     非公式・非公開のため、仕様は予告なく変更される。
 
     レスポンス例は `spec/samples/` を参照。
+
+    ## 必須ヘッダ（これが無いと全 API が 404）
+
+    アプリの OkHttp Interceptor が全リクエストに付与している。
+    実装は 3.9.6 `defpackage/nz5.java` + `mz5.java`、3.9.12 `defpackage/sz6.java`。
+
+    ```
+    Platform: android
+    Application-Identifier: jp.co.jreast
+    Client-Version: 1045          # BuildConfig.VERSION_CODE (3.9.6=1036, 3.9.12=1045)
+    X-Yamachan-Version: 19        # 3.9.6=18, 3.9.12=19
+    ```
+
+    ヘッダ無しだと Spring のルーティングに到達せず 404（`{"timestamp":...,"status":404,
+    "error":"Not Found","path":"/com/api/mix/routes"}`）になる。
+    `allow: GET` を返す 405 が付くのはヘッダ有無に関係なく POST した場合。
 servers:
   - url: https://jreapp-apgw.cloudrail.jp/com/api
     description: 汎用 API（駅・乗り換え案内ほか）
@@ -24,6 +40,9 @@ tags:
     description: 列車走行位置
   - name: blob
     description: 静的ファイル配信
+
+security:
+  - appHeaders: []
 
 paths:
   /stationinfo/suggestion:
@@ -170,12 +189,17 @@ paths:
       tags: [route]
       summary: 乗り換え案内
       description: |
-        アプリ側の実装（`SearchResultRoutesQueryParams.a()`）でクエリの組み立ては全部分かる。
-        引数は `Map` のみで `@Header` / `@Path` は一切無い。
-        しかし実サーバは **GET で 404**、POST は 405（allow: GET）、OPTIONS は 200（allow: GET,HEAD,OPTIONS）。
-        ルート自体は存在するのに GET だけ 404 を返すため、バックエンド側で無効化/別実装に
-        差し替わっていると見られる。全38クエリキー・主要ヘッダ帯を総当たりしても 404 のまま。
-        `mix/realtimeTargetLines` だけは 200 で実データが取れる。
+        実測 **200**（東京→新宿で 51,983 bytes）。サンプルは
+        `spec/samples/mix_routes_tokyo_shinjuku.json`。
+
+        `info.description` の 4 ヘッダが必須。これが無いと 404 になるだけで、
+        クエリの中身は問題ではなかった。
+        引数は `@QueryMap(encoded=true)` の `Map<String,String>` のみ
+        （3.9.6 は `encoded=false`）。`@Header` / `@Path` は無い。
+        生成は `SearchResultRoutesQueryParams.a()`。
+
+        `hashedUserId` は `MD5(TrainNetSharedPrefs の OLD_UIDPRF)` を大文字 hex にした
+        32 桁。未設定時は `D41D8CD98F00B204E9800998ECF8427E`（= MD5("")）。
       parameters:
         - $ref: '#/components/parameters/from'
         - $ref: '#/components/parameters/to'
@@ -305,11 +329,16 @@ paths:
       tags: [trainlocation]
       summary: 走行位置を表示できる路線の取得
       description: |
-        実サーバは常に 400（113 bytes, `{"status":400,"error":"Bad Request","path":"/com/api/trainlocation/lines"}`）。
-        **クエリを外しても付けても同じ 400** なので、サーバはこのエンドポイントのクエリを見ていない。
-        `/com/api/trainlocation/*` の他のパスは 404、このパスだけ 400 = ルートは存在し
-        パイプライン途中（モデルバインディング等）で弾かれている。
-        クエリ名自体は `@Query("valStationId")` / `@Query("targetOs")` で確定（targetOs はアプリで `"1"` 固定）。
+        実測 **200**（6,302 bytes、23 路線）。サンプルは
+        `spec/samples/trainlocation_lines.json`。
+
+        以前「常に 400」と記録していたのは必須ヘッダを送っていなかったため。
+        クエリ名は `@Query("valStationId")` / `@Query("targetOs")` で確定
+        （アプリは targetOs に `"1"` 固定）。
+
+        各要素は `screenCode` / `lineColor` / `iconName` / `lineName` / `section` /
+        `siteUrl` / `storeUrl` / `openType`。`screenCode` が走行位置画面のキー。
+        `siteUrl` がある路線は走行位置を外部サイトで開く（新幹線など）。
       parameters:
         - name: valStationId
           in: query
@@ -337,6 +366,12 @@ paths:
         Retrofit 側は `@Query("name", encoded=True)` + `@Header("User-ID")` + `@Header("User-Agent")`（`TrainLocationProductionApi`）。
         Azure Front Door の WAF が前段にあり、ブラウザ相当のヘッダを付けても 403（1484 bytes の Imperva ブロックページ）。
         注: `jreapp-apgw.cloudrail.jp/api/getresource` は別ホストで 404（Azure Static Web Apps）。
+
+        呼び出される name は `yamanote/version/version.json`（`YamanoteTrainLocationDownloader`）と
+        `jrelines/version/version.json`（`TrainLocationDownloader`）で確定。
+        レスポンスは `{screenDefMaster:{current:{version,url}}, parts:{...}, transaction:{...}}` で、
+        `transaction.current.url` を SharedPreferences に保存してから
+        `trainLocation/{url}train_{jrId}.json` を組み立てる。
       parameters:
         - name: name
           in: query
@@ -361,7 +396,16 @@ paths:
       description: |
         `trainLocation/{zipPath}`、`trainLocation/{jsonPath}`、
         `trainLocation/{transactionUrl}train_{jrId}.json` の3形式がある。
-        実パスの組み立て規則は未確定。
+
+        実測（4 ヘッダ付き）:
+        - `/blob/production/jreappConfig.json` → 200
+        - `/blob/production/trainLocation/yamanote/train_68.json` → 404 (BlobNotFound)
+        - `/blob/production/trainLocation/yamanote/version/version.json` → 404 (BlobNotFound)
+        - `/blob/production/?restype=container&comp=list` → 404 (ResourceNotFound)
+
+        `blob/production/` は生きているが `trainLocation/` 配下は存在しない。
+        走行位置の本体は Front Door の `/api/getresource` 側にあると見られる。
+        **未確定**: `transactionUrl` の実際の値（本番は 403 で取得できない）。
       parameters:
         - name: path
           in: path
@@ -376,6 +420,17 @@ paths:
       x-unverified: true
 
 components:
+  securitySchemes:
+    appHeaders:
+      type: apiKey
+      in: header
+      name: Client-Version
+      description: |
+        実際には 4 ヘッダの組で判定される（`info.description` 参照）。
+        API 定義上の代表として Client-Version を載せている。
+        送るべき値は `Platform: android` / `Application-Identifier: jp.co.jreast` /
+        `Client-Version: 1045` / `X-Yamachan-Version: 19`。
+
   parameters:
     from:
       name: from

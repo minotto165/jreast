@@ -1,0 +1,22 @@
+{
+  "ios": {
+    "deprecatedVersion": "3.7.10",
+    "viewMoreVersion": 20250929
+  },
+  "android": {
+    "deprecatedVersion": "3.7.10",
+    "viewMoreVersion": 20250929,
+    "fcmTokenUpdateVersion": 20240610
+  },
+  "viewMoreVersion": 20260701,
+  "userAgreement": {
+    "version": 20260210,
+    "title": "プライバシーポリシーが\n更新されました",
+    "detail": "利用規約とプライバシーポリシーを\nご確認いただきご同意ください"
+  },
+  "ekistampStationMasterVersion": 20261014,
+  "favoriteLineMasterVersion": 20261118,
+  "forceUpdateSettingsDate": 20260711
+}
+
+HTTP 200

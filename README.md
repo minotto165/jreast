@@ -38,6 +38,24 @@ bun run dev
 
 `com/api` はブラウザから直接叩けない（CORS ヘッダなし）ので、ビューアは `/api` のサーバルート経由でプロキシする。
 
+## 必須ヘッダ
+
+`/com/api/*` と `/blob/production/*` は次の 4 ヘッダが無いと **404** を返す。
+アプリの OkHttp Interceptor が全リクエストに付けている（3.9.6 `nz5`/`mz5`、3.9.12 `sz6`）。
+
+```
+Platform: android
+Application-Identifier: jp.co.jreast
+Client-Version: 1045          # versionCode: 3.9.6=1036, 3.9.12=1045
+X-Yamachan-Version: 19        # 3.9.6=18, 3.9.12=19
+```
+
+`tools/probe.sh` は最初から付与している。別のバージョンを試すときは環境変数で:
+
+```sh
+CLIENT_VERSION=1036 YAMACHAN_VERSION=18 tools/probe.sh routes 22828 22741
+```
+
 ## メモ
 
 - 駅IDは `valStationId`（東京 = 22828、新宿 = 22741）。
