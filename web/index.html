@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>jreast</title>
+<style>
+  :root { color-scheme: light dark; --fg:#111; --bg:#fafafa; --line:#ddd; --muted:#666; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#eee; --bg:#141414; --line:#333; --muted:#999; } }
+  body { margin:0; padding:24px; font:14px/1.6 system-ui,sans-serif; color:var(--fg); background:var(--bg); }
+  h1 { font-size:18px; margin:0 0 4px; }
+  p.lead { margin:0 0 24px; color:var(--muted); }
+  section { border-top:1px solid var(--line); padding:16px 0; }
+  h2 { font-size:13px; margin:0 0 8px; font-weight:600; }
+  form { display:flex; gap:8px; flex-wrap:wrap; }
+  input { padding:6px 8px; border:1px solid var(--line); border-radius:4px; background:transparent; color:inherit; }
+  button { padding:6px 14px; border:1px solid var(--line); border-radius:4px; background:transparent; color:inherit; cursor:pointer; }
+  button:hover { border-color:var(--fg); }
+  pre { margin:12px 0 0; padding:12px; border:1px solid var(--line); border-radius:4px; overflow:auto; max-height:320px; font-size:12px; }
+</style>
+</head>
+<body>
+<h1>jreast</h1>
+<p class="lead">エンドポイントを叩いて返り値を見る。</p>
+
+<section>
+  <h2>駅名から候補を引く</h2>
+  <form data-path="/com/api/stationinfo/suggestion" data-params="keyword">
+    <input name="keyword" placeholder="東京" required>
+    <button>送信</button>
+  </form>
+</section>
+
+<section>
+  <h2>現在地から最寄り駅</h2>
+  <form data-path="/com/api/stationsearch/searchStations" data-params="lat,lon">
+    <input name="lat" placeholder="35.681236" value="35.681236" required>
+    <input name="lon" placeholder="139.767125" value="139.767125" required>
+    <button>送信</button>
+  </form>
+</section>
+
+<section>
+  <h2>乗り換え案内</h2>
+  <form data-path="/com/api/mix/routes" data-params="from,to,date,time">
+    <input name="from" placeholder="from" value="22828" required>
+    <input name="to" placeholder="to" value="22741" required>
+    <input name="date" placeholder="2026-12-11">
+    <input name="time" placeholder="10:00">
+    <button>送信</button>
+  </form>
+</section>
+
+<pre id="out">ready</pre>
+
+<script>
+const BASE = "https://jreapp-apgw.cloudrail.jp";
+const out = document.getElementById("out");
+
+for (const form of document.querySelectorAll("form")) {
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const keys = form.dataset.params.split(",");
+    const qs = new URLSearchParams();
+    for (const k of keys) {
+      const v = form.elements[k].value.trim();
+      if (v) qs.set(k, v);
+    }
+    const target = `${BASE}${form.dataset.path}?${qs}`;
+    out.textContent = "loading...";
+    try {
+      const res = await fetch(`/api?url=${encodeURIComponent(target)}`);
+      const text = await res.text();
+      let pretty = text;
+      try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch {}
+      out.textContent = `HTTP ${res.status}\n${pretty}`;
+    } catch (err) {
+      out.textContent = String(err);
+    }
+  });
+}
+</script>
+</body>
+</html>
