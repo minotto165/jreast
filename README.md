@@ -1,0 +1,35 @@
+# jreast
+
+JR東日本アプリ（Android）が利用している HTTP API の仕様をまとめたリポジトリ。
+
+非公式・非公開 API を対象にしている。仕様は予告なく変わるし、利用条件は各自で確認すること。
+
+## 構成
+
+```
+spec/
+  openapi.yaml        エンドポイント仕様（OpenAPI 3.1）
+  samples/            実際のレスポンス例
+tools/
+  probe.sh            curl で叩いて確認するためのスクリプト
+web/                  ローカル確認用の軽いビューア
+```
+
+## 使い方
+
+```sh
+# spec の一覧
+tools/probe.sh list
+
+# 駅名から駅IDを引く
+tools/probe.sh station-suggest 東京
+
+# 現在地から最寄り駅
+tools/probe.sh nearest 35.681236 139.767125
+```
+
+## メモ
+
+- 駅IDは `valStationId`（東京 = 22828、新宿 = 22741）。
+- `com/api` 系はブラウザから直接叩けない（CORS ヘッダなし）。`web/` はローカルプロキシ経由で使う。
+- 走行位置系は配信元が3系統に分かれている。`spec/openapi.yaml` の該当箇所を参照。

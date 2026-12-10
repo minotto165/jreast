@@ -1,0 +1,31 @@
+# local scratch
+notes/
+work/
+tmp/
+
+# apk artifacts
+*.apkm
+*.apk
+*.dex
+*.smali
+*.baksmali
+*.jar
+
+# os
+.DS_Store
+Thumbs.db
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# node
+node_modules/
+dist/
+
+# android
+build/
+.gradle/
+local.properties
