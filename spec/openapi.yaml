@@ -1,0 +1,353 @@
+openapi: 3.1.0
+info:
+  title: JR East app API
+  version: 0.1.0
+  description: |
+    JR東日本アプリ（Android 3.9.12）が利用している HTTP API。
+    非公式・非公開のため、仕様は予告なく変更される。
+
+    レスポンス例は `spec/samples/` を参照。
+servers:
+  - url: https://jreapp-apgw.cloudrail.jp/com/api
+    description: 汎用 API（駅・乗り換え案内ほか）
+  - url: https://jreapp-apgw.cloudrail.jp/blob/production
+    description: 静的リソース配信（Blob）
+  - url: https://FrontDoorEndPoint01-fheefececgbugmbf.z01.azurefd.net/api
+    description: 走行位置リソース（production）
+
+tags:
+  - name: station
+    description: 駅検索・駅情報
+  - name: route
+    description: 乗り換え案内
+  - name: trainlocation
+    description: 列車走行位置
+  - name: blob
+    description: 静的ファイル配信
+
+paths:
+  /stationinfo/suggestion:
+    get:
+      tags: [station]
+      summary: 駅名の候補検索
+      parameters:
+        - name: keyword
+          in: query
+          required: true
+          schema: { type: string }
+          example: 東京
+      responses:
+        '200':
+          description: 候補一覧
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        valStationId: { type: string }
+                        stationName: { type: string }
+              example:
+                items:
+                  - valStationId: '22828'
+                    stationName: 東京
+                  - valStationId: '29073'
+                    stationName: 東京テレポート
+
+  /stationsearch/searchStations:
+    get:
+      tags: [station]
+      summary: 現在地から最寄り駅を検索
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema: { type: number }
+          example: 35.681236
+        - name: lon
+          in: query
+          required: true
+          schema: { type: number }
+          example: 139.767125
+      responses:
+        '200':
+          description: 最寄り駅の一覧
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nearestStations:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        distance: { type: string }
+              example:
+                nearestStations:
+                  - id: '22828'
+                    name: 東京
+                    distance: 約20m
+                  - id: '22883'
+                    name: 二重橋前
+                    distance: 約510m
+
+  /stationsearch/search:
+    get:
+      tags: [station]
+      summary: 路線ごとの最寄り駅を検索
+      description: 路線IDをキーに、その路線での最寄り駅IDを返す。
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema: { type: number }
+        - name: lon
+          in: query
+          required: true
+          schema: { type: number }
+      responses:
+        '200':
+          description: 路線IDごとの最寄り駅
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nearest_stations_for_lines:
+                    type: object
+                    additionalProperties: { type: string }
+              example:
+                nearest_stations_for_lines:
+                  '34': '1039'
+                  '40': '1039'
+
+  /mix/routes:
+    get:
+      tags: [route]
+      summary: 乗り換え案内
+      description: |
+        必須パラメータの組み合わせは未確定。`from` / `to` / `date` / `time` だけでは
+        400 も 404 も返るため、`fromType` / `toType` などの値も含めて確認が必要。
+      parameters:
+        - $ref: '#/components/parameters/from'
+        - $ref: '#/components/parameters/to'
+        - $ref: '#/components/parameters/fromType'
+        - $ref: '#/components/parameters/toType'
+        - $ref: '#/components/parameters/date'
+        - $ref: '#/components/parameters/time'
+        - $ref: '#/components/parameters/departureOrArrival'
+        - name: shinkansen
+          in: query
+          schema: { type: string }
+        - name: shinkansenNozomi
+          in: query
+          schema: { type: string }
+        - name: expressTrain
+          in: query
+          schema: { type: string }
+        - name: fare
+          in: query
+          schema: { type: string }
+        - name: transferTime
+          in: query
+          schema: { type: string }
+        - name: viaList
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: 経路探索結果
+          content:
+            application/json:
+              schema: { type: object }
+      x-unverified: true
+
+  /mix/routes/pattern:
+    get:
+      tags: [route]
+      summary: 経路パターン検索
+      description: 実サーバでは 400 を返す（パスは存在、必須パラメータ不足）。
+      parameters:
+        - $ref: '#/components/parameters/from'
+        - $ref: '#/components/parameters/to'
+        - $ref: '#/components/parameters/date'
+        - $ref: '#/components/parameters/time'
+      responses:
+        '200':
+          description: 経路パターン
+          content:
+            application/json:
+              schema: { type: object }
+      x-unverified: true
+
+  /mix/routes/realtime:
+    get:
+      tags: [route]
+      summary: リアルタイム反映の経路検索
+      parameters:
+        - $ref: '#/components/parameters/from'
+        - $ref: '#/components/parameters/to'
+        - $ref: '#/components/parameters/date'
+        - $ref: '#/components/parameters/time'
+      responses:
+        '200':
+          description: 経路探索結果
+          content:
+            application/json:
+              schema: { type: object }
+      x-unverified: true
+
+  /mix/routes/myRoute:
+    get:
+      tags: [route]
+      summary: マイ経路の検索
+      parameters:
+        - $ref: '#/components/parameters/from'
+        - $ref: '#/components/parameters/to'
+      responses:
+        '200':
+          description: 経路探索結果
+          content:
+            application/json:
+              schema: { type: object }
+      x-unverified: true
+
+  /realtime/tripDetail:
+    get:
+      tags: [route]
+      summary: 列車の走行詳細
+      parameters:
+        - name: tripCode
+          in: query
+          required: true
+          schema: { type: string }
+        - name: engineVersion
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: 走行詳細
+          content:
+            application/json:
+              schema: { type: object }
+      x-unverified: true
+
+  /trainlocation/lines:
+    get:
+      tags: [trainlocation]
+      summary: 走行位置を表示できる路線の取得
+      description: 実サーバでは 400 を返す（パスは存在、必須パラメータかヘッダが不足）。
+      parameters:
+        - name: valStationId
+          in: query
+          required: true
+          schema: { type: string }
+          example: '22828'
+        - name: targetOs
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: 対象路線の一覧
+          content:
+            application/json:
+              schema: { type: object }
+      x-unverified: true
+
+  /getresource:
+    get:
+      tags: [trainlocation]
+      summary: 走行位置のリソース取得（Front Door）
+      description: |
+        production は FrontDoorEndPoint01、staging は stgFrontDoorEndPoint01。
+        Azure Front Door の WAF があり、ヘッダが正しくないと 403 になる。
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema: { type: string }
+          example: yamanote/version/version.json
+        - name: encoded
+          in: query
+          schema: { type: boolean }
+          example: true
+      responses:
+        '200':
+          description: リソース本体
+          content:
+            application/octet-stream: {}
+      x-unverified: true
+
+  /trainLocation/{path}:
+    get:
+      tags: [blob]
+      summary: 走行位置の静的ファイル
+      description: |
+        `trainLocation/{zipPath}`、`trainLocation/{jsonPath}`、
+        `trainLocation/{transactionUrl}train_{jrId}.json` の3形式がある。
+        実パスの組み立て規則は未確定。
+      parameters:
+        - name: path
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: JSON または ZIP
+          content:
+            application/json: {}
+            application/zip: {}
+      x-unverified: true
+
+components:
+  parameters:
+    from:
+      name: from
+      in: query
+      required: true
+      schema: { type: string }
+      description: 出発駅の valStationId
+      example: '22828'
+    to:
+      name: to
+      in: query
+      required: true
+      schema: { type: string }
+      description: 到着駅の valStationId
+      example: '22741'
+    fromType:
+      name: fromType
+      in: query
+      schema: { type: string }
+      description: 出発地点の種別（値は未確定）
+    toType:
+      name: toType
+      in: query
+      schema: { type: string }
+      description: 到着地点の種別（値は未確定）
+    date:
+      name: date
+      in: query
+      schema: { type: string }
+      example: '2026-12-11'
+      description: 日付（形式は未確定。`yyyy-MM-dd` と `yyyyMMdd` の両方を試した）
+    time:
+      name: time
+      in: query
+      schema: { type: string }
+      example: '10:00'
+      description: 時刻（形式は未確定）
+    departureOrArrival:
+      name: departureOrArrival
+      in: query
+      schema: { type: string }
+      description: 出発時刻基準か到着時刻基準か（値は未確定）
