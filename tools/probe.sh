@@ -58,3 +58,11 @@ case "$cmd" in
     exit 1
     ;;
 esac
+
+# doko-train.jp（どこトレ）の公開 JSON
+DOKOTRAIN=${DOKOTRAIN:-https://doko-train.jp/json}
+case "${1:-}" in
+  dk-lines)    curl -s "$DOKOTRAIN/line/dokotrain_line_master.json" ;;
+  dk-status)   curl -s "$DOKOTRAIN/trainstatus/lines_status.json" ;;
+  dk-diagram)  curl -s "$DOKOTRAIN/diagram/line/${2:?line dokotrain id}.json" ;;
+esac
