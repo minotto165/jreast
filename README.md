@@ -36,7 +36,15 @@ bun install
 bun run dev
 ```
 
-`com/api` はブラウザから直接叩けない（CORS ヘッダなし）ので、ビューアは `/api` のサーバルート経由でプロキシする。
+`com/api` はブラウザから直接叩けない（CORS ヘッダなし）ので、ビューアはサーバルート経由でプロキシする。
+必須ヘッダもサーバ側で付与している（`web/src/lib/server/jreast.ts`）。
+
+### 画面
+
+- `/` — 乗り換え案内。駅名の候補から選んで検索し、経路・運賃・区間を表示する
+- `/api/suggest?keyword=` — 駅名候補
+- `/api/routes?from=&to=&date=yyyyMMdd&time=HHmm` — 経路検索（`/com/api/mix/routes` のプロキシ）
+- `/api/raw?url=` — 任意の URL をそのまま返すデバッグ用
 
 ## 必須ヘッダ
 

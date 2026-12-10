@@ -7,6 +7,15 @@ const ALLOWED = [
 	'https://stgFrontDoorEndPoint01-bna9cce6e0gbh3a2.z01.azurefd.net/'
 ];
 
+// `/com/api/*` はこの 4 ヘッダが無いと 404 を返す。
+const APP_HEADERS: Record<string, string> = {
+	Platform: 'android',
+	'Application-Identifier': 'jp.co.jreast',
+	'Client-Version': '1045',
+	'X-Yamachan-Version': '19'
+};
+
+/** 任意の URL をそのまま叩いて中身を見るためのプロキシ（デバッグ用）。 */
 export const GET: RequestHandler = async ({ url }) => {
 	const target = url.searchParams.get('url');
 	if (!target || !ALLOWED.some((prefix) => target.startsWith(prefix))) {
@@ -16,10 +25,8 @@ export const GET: RequestHandler = async ({ url }) => {
 	let res: Response;
 	try {
 		res = await fetch(target, {
-			headers: {
-				'User-Agent': 'jreast/0.1',
-				Accept: 'application/json'
-			}
+			headers: { ...APP_HEADERS, Accept: 'application/json' },
+			signal: AbortSignal.timeout(15_000)
 		});
 	} catch (err) {
 		return json({ error: String(err) }, { status: 502 });
