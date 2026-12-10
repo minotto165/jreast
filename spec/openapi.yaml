@@ -128,21 +128,81 @@ paths:
                   '34': '1039'
                   '40': '1039'
 
+  /mix/realtimeTargetLines:
+    get:
+      tags: [trainlocation]
+      summary: 走行位置を表示できる会社・路線の一覧（実測 200）
+      description: |
+        クエリもヘッダも不要で **200**。実レスポンス 19212 bytes。
+        サンプル: `samples2/realtimeTargetLines.json`
+      responses:
+        '200':
+          description: 会社と路線の一覧
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  companyList:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string, example: JR東日本 }
+                        licence: { type: string, nullable: true }
+                        lineList:
+                          type: array
+                          items: { type: string }
+              example:
+                companyList:
+                  - name: JR東日本
+                    licence: null
+                    lineList:
+                      - 東海道線
+                      - 横須賀線
+                      - 総武快速線
+                      - 湘南新宿ライン
+                      - 京浜東北線・根岸線
+                      - 横浜線・根岸線
+
   /mix/routes:
     get:
       tags: [route]
       summary: 乗り換え案内
       description: |
-        必須パラメータの組み合わせは未確定。`from` / `to` / `date` / `time` だけでは
-        400 も 404 も返るため、`fromType` / `toType` などの値も含めて確認が必要。
+        アプリ側の実装（`SearchResultRoutesQueryParams.a()`）でクエリの組み立ては全部分かる。
+        引数は `Map` のみで `@Header` / `@Path` は一切無い。
+        しかし実サーバは **GET で 404**、POST は 405（allow: GET）、OPTIONS は 200（allow: GET,HEAD,OPTIONS）。
+        ルート自体は存在するのに GET だけ 404 を返すため、バックエンド側で無効化/別実装に
+        差し替わっていると見られる。全38クエリキー・主要ヘッダ帯を総当たりしても 404 のまま。
+        `mix/realtimeTargetLines` だけは 200 で実データが取れる。
       parameters:
         - $ref: '#/components/parameters/from'
         - $ref: '#/components/parameters/to'
+        - $ref: '#/components/parameters/fromName'
+        - $ref: '#/components/parameters/toName'
         - $ref: '#/components/parameters/fromType'
         - $ref: '#/components/parameters/toType'
         - $ref: '#/components/parameters/date'
         - $ref: '#/components/parameters/time'
         - $ref: '#/components/parameters/departureOrArrival'
+        - name: departureOrArrivalForPriority
+          in: query
+          schema: { type: string }
+          description: 到着/出発の優先フラグ（`String.valueOf(int)`）
+        - name: useValOpStatus
+          in: query
+          schema: { type: string }
+          description: 運行情報を考慮するか（`String.valueOf(boolean)`）
+        - name: useRealtime
+          in: query
+          schema: { type: string }
+        - name: useOnlyJR
+          in: query
+          schema: { type: string }
+        - name: viaList
+          in: query
+          schema: { type: string }
         - name: shinkansen
           in: query
           schema: { type: string }
@@ -244,7 +304,12 @@ paths:
     get:
       tags: [trainlocation]
       summary: 走行位置を表示できる路線の取得
-      description: 実サーバでは 400 を返す（パスは存在、必須パラメータかヘッダが不足）。
+      description: |
+        実サーバは常に 400（113 bytes, `{"status":400,"error":"Bad Request","path":"/com/api/trainlocation/lines"}`）。
+        **クエリを外しても付けても同じ 400** なので、サーバはこのエンドポイントのクエリを見ていない。
+        `/com/api/trainlocation/*` の他のパスは 404、このパスだけ 400 = ルートは存在し
+        パイプライン途中（モデルバインディング等）で弾かれている。
+        クエリ名自体は `@Query("valStationId")` / `@Query("targetOs")` で確定（targetOs はアプリで `"1"` 固定）。
       parameters:
         - name: valStationId
           in: query
@@ -268,8 +333,10 @@ paths:
       tags: [trainlocation]
       summary: 走行位置のリソース取得（Front Door）
       description: |
-        production は FrontDoorEndPoint01、staging は stgFrontDoorEndPoint01。
-        Azure Front Door の WAF があり、ヘッダが正しくないと 403 になる。
+        production は FrontDoorEndPoint01-fheefececgbugmbf.z01.azurefd.net、staging は stgFrontDoorEndPoint01。
+        Retrofit 側は `@Query("name", encoded=True)` + `@Header("User-ID")` + `@Header("User-Agent")`（`TrainLocationProductionApi`）。
+        Azure Front Door の WAF が前段にあり、ブラウザ相当のヘッダを付けても 403（1484 bytes の Imperva ブロックページ）。
+        注: `jreapp-apgw.cloudrail.jp/api/getresource` は別ホストで 404（Azure Static Web Apps）。
       parameters:
         - name: name
           in: query
@@ -324,30 +391,48 @@ components:
       schema: { type: string }
       description: 到着駅の valStationId
       example: '22741'
+    fromName:
+      name: fromName
+      in: query
+      schema: { type: string }
+      description: 出発地点の名称（`RoutePoint.getName()`）
+      example: 東京
+    toName:
+      name: toName
+      in: query
+      schema: { type: string }
+      description: 到着地点の名称
+      example: 新宿
     fromType:
       name: fromType
       in: query
-      schema: { type: string }
-      description: 出発地点の種別（値は未確定）
+      schema:
+        type: string
+        enum: [currentLocation, location, poi, suggestion, station, busStop, airport]
+      description: 出発地点の種別（`RoutePointType.getValue()` の7値）
+      example: station
     toType:
       name: toType
       in: query
-      schema: { type: string }
-      description: 到着地点の種別（値は未確定）
+      schema:
+        type: string
+        enum: [currentLocation, location, poi, suggestion, station, busStop, airport]
+      description: 到着地点の種別
+      example: station
     date:
       name: date
       in: query
-      schema: { type: string }
-      example: '2026-12-11'
-      description: 日付（形式は未確定。`yyyy-MM-dd` と `yyyyMMdd` の両方を試した）
+      schema: { type: string, pattern: '^[0-9]{8}$' }
+      example: '20261211'
+      description: 日付。`SimpleDateFormat("yyyyMMdd", Locale.JAPAN)` で確定（区切り無し8桁）
     time:
       name: time
       in: query
-      schema: { type: string }
-      example: '10:00'
-      description: 時刻（形式は未確定）
+      schema: { type: string, pattern: '^[0-9]{4}$' }
+      example: '1000'
+      description: 時刻。`SimpleDateFormat("HHmm")` で確定（区切り無し4桁）
     departureOrArrival:
       name: departureOrArrival
       in: query
       schema: { type: string }
-      description: 出発時刻基準か到着時刻基準か（値は未確定）
+      description: 出発時刻基準か到着時刻基準か（`String.valueOf(int)`）

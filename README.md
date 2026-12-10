@@ -42,3 +42,16 @@ bun run dev
 
 - 駅IDは `valStationId`（東京 = 22828、新宿 = 22741）。
 - 走行位置系は配信元が3系統に分かれている。`spec/openapi.yaml` の該当箇所を参照。
+- クエリの正確な形式・必須ヘッダ・実サーバでの挙動は `notes/api-investigation.md` にまとめてある。
+
+## 現状（2026-12）
+
+| エンドポイント | 状態 |
+|---|---|
+| `/com/api/mix/realtimeTargetLines` | 200（実データ取得可） |
+| `/com/api/stationsearch/searchStations` | 200 |
+| `/com/api/stationinfo/suggestion` | 200 |
+| `/com/api/mix/routes` 系 | GET 404（ルートは存在、POST は 405） |
+| `/com/api/trainlocation/lines` | 常に 400（クエリを評価していない） |
+| `/api/getresource`（Front Door） | 403（WAF） |
+
