@@ -12,7 +12,7 @@ spec/
   samples/            実際のレスポンス例
 tools/
   probe.sh            curl で叩いて確認するためのスクリプト
-web/                  ビューア（SvelteKit + Tailwind、3機能）
+web/                  確認用ビューア（SvelteKit + Tailwind）
 ```
 
 ## 使い方
@@ -37,40 +37,6 @@ bun run dev
 ```
 
 `com/api` はブラウザから直接叩けない（CORS ヘッダなし）ので、ビューアは `/api` のサーバルート経由でプロキシする。
-
-## 実装済みの機能
-
-ビューアの3タブはすべて実データで動く。
-
-| 機能 | 取得元 | 実装 |
-|---|---|---|
-| 乗り換え案内 | Yahoo!乗換案内（HTML をサーバ側でパース） | `web/src/routes/api/route/+server.ts` |
-| 運行情報 | doko-train.jp `trainstatus/lines_status.json` | `web/src/routes/api/dokotrain/+server.ts` |
-| 走行位置 | doko-train.jp `diagram/line/{id}.json` を現在時刻で走査 | `web/src/lib/dokotrain.ts` の `positionsAt()` |
-
-### なぜアプリ本体の API を使わないか
-
-`mix/routes`（乗り換え）は GET で 404、`trainlocation/lines`（走行位置）は常に 400、
-`getresource`（走行位置の地図データ）は Front Door のホスト全体が 403 で、いずれもアプリと
-同じリクエストを投げても通らない。詳細と試したことは `notes/api-investigation.md` にある。
-そのため、公開されている同等のデータソースに切り替えた。
-
-- 運行情報・走行位置: 「どこトレ」こと doko-train.jp の静的 JSON。認証も署名も要らない。
-  JR東の在来線各路線（山手線は対象外）をカバーする。
-- 乗り換え: Yahoo!乗換案内の検索結果ページ。駅名だけで動く。
-
-### doko-train.jp の主な JSON
-
-```
-/json/line/dokotrain_line_master.json      路線マスター
-/json/trainstatus/lines_status.json        路線ごとの運行状況
-/json/trainstatus/train_info.json          遅延の詳細
-/json/diagram/line/{LINE_dokotrain_ID}.json 列車ダイヤ（SDL に各駅の STA_TM/STD_TM）
-/json/line/{LINE_dokotrain_ID}.json        駅リスト
-```
-
-`SDL[].STA_TM` `STD_TM` は UNIX 秒なので、現在時刻と比べるだけで「どの駅に停車中か」
-「どの駅間を走行中か」が分かる。
 
 ## メモ
 
