@@ -25,6 +25,9 @@ venv/
 node_modules/
 dist/
 
+# sveltekit
+.svelte-kit/
+
 # android
 build/
 .gradle/

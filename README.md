@@ -12,7 +12,7 @@ spec/
   samples/            実際のレスポンス例
 tools/
   probe.sh            curl で叩いて確認するためのスクリプト
-web/                  ローカル確認用の軽いビューア
+web/                  確認用ビューア（SvelteKit + Tailwind）
 ```
 
 ## 使い方
@@ -28,8 +28,17 @@ tools/probe.sh station-suggest 東京
 tools/probe.sh nearest 35.681236 139.767125
 ```
 
+ビューア:
+
+```sh
+cd web
+bun install
+bun run dev
+```
+
+`com/api` はブラウザから直接叩けない（CORS ヘッダなし）ので、ビューアは `/api` のサーバルート経由でプロキシする。
+
 ## メモ
 
 - 駅IDは `valStationId`（東京 = 22828、新宿 = 22741）。
-- `com/api` 系はブラウザから直接叩けない（CORS ヘッダなし）。`web/` はローカルプロキシ経由で使う。
 - 走行位置系は配信元が3系統に分かれている。`spec/openapi.yaml` の該当箇所を参照。

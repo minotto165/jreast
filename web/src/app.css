@@ -1,0 +1,18 @@
+@import 'tailwindcss';
+
+@theme {
+	--font-sans: ui-sans-serif, system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+	--font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+html {
+	background: var(--color-neutral-50);
+	color: var(--color-neutral-900);
+}
+
+@media (prefers-color-scheme: dark) {
+	html {
+		background: var(--color-neutral-950);
+		color: var(--color-neutral-100);
+	}
+}
