@@ -274,7 +274,7 @@
 						<input
 							type="datetime-local"
 							bind:value={when}
-							class="rounded-xl border border-line bg-surface-2 px-3 py-2 text-center text-[13px] text-jre outline-none focus:border-jre/60"
+							class="rounded-full border border-line bg-surface-2 px-4 py-2 text-center text-[13px] text-jre outline-none focus:border-jre/60"
 						/>
 					{:else}
 						<button
