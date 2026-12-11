@@ -540,7 +540,7 @@
 								class="z-10 size-7 shrink-0 rounded-md"
 							/>
 							<span
-								class="my-1 w-1.5 flex-1 rounded-full"
+								class="my-1 w-[3px] flex-1 rounded-full"
 								style="background:{line.color ?? '#8b939b'}"
 							></span>
 							<span class="pb-1 font-mono text-[10px] text-muted">{times.arrive ?? '—'}</span>
