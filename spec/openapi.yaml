@@ -27,7 +27,9 @@ servers:
   - url: https://jreapp-apgw.cloudrail.jp/com/api
     description: 汎用 API（駅・乗り換え案内ほか）
   - url: https://jreapp-apgw.cloudrail.jp/blob/production
-    description: 静的リソース配信（Blob）
+    description: 静的リソース配信（Blob・production）
+  - url: https://jreapp-apgw.cloudrail.jp/blob/staging
+    description: 走行位置の実データ配信（Blob・staging。production 側の trainLocation/ は 404）
   - url: https://FrontDoorEndPoint01-fheefececgbugmbf.z01.azurefd.net/api
     description: 走行位置リソース（production）
 
@@ -395,17 +397,40 @@ paths:
       summary: 走行位置の静的ファイル
       description: |
         `trainLocation/{zipPath}`、`trainLocation/{jsonPath}`、
-        `trainLocation/{transactionUrl}train_{jrId}.json` の3形式がある。
+        `trainLocation/{transactionUrl}train_{screenCode}.json` の3形式がある。
 
-        実測（4 ヘッダ付き）:
-        - `/blob/production/jreappConfig.json` → 200
-        - `/blob/production/trainLocation/yamanote/train_68.json` → 404 (BlobNotFound)
-        - `/blob/production/trainLocation/yamanote/version/version.json` → 404 (BlobNotFound)
-        - `/blob/production/?restype=container&comp=list` → 404 (ResourceNotFound)
+        **production 側は `trainLocation/` 配下が全滅**（`blob/production/trainLocation/*` → 404 BlobNotFound）。
+        走行位置のデータは **`blob/staging/trainLocation/`** にある。
 
-        `blob/production/` は生きているが `trainLocation/` 配下は存在しない。
-        走行位置の本体は Front Door の `/api/getresource` 側にあると見られる。
-        **未確定**: `transactionUrl` の実際の値（本番は 403 で取得できない）。
+        実測（4 ヘッダ付き、staging）:
+        - `/blob/staging/trainLocation/jrelines/version/version.json` → 200 (780 B)
+        - `/blob/staging/trainLocation/yamanote/version/version.json` → 200
+        - `/blob/staging/trainLocation/jrelines/master/screendef/3.0.0/screen_def_master.zip` → 200 (133,912 B)
+        - `/blob/staging/trainLocation/jrelines/parts/3.0.0/parts.zip` → 200 (1,820,770 B)
+        - `/blob/staging/trainLocation/jrelines/transaction/2.0.0/train_57.json` → 200 (417,032 B)
+        - `/blob/staging/trainLocation/yamanote/transaction/0.0.3/train_68.json` → 200 (830,193 B)
+
+        `version.json` の形:
+        ```
+        {
+          "screenDefMaster": { "current": { "version": "3.0.0", "url": "jrelines/master/screendef/3.0.0/screen_def_master.zip" } },
+          "parts":           { "current": { "version": "3.0.0", "url": "jrelines/parts/3.0.0/parts.zip" } },
+          "transaction":     { "current": { "version": "2.0.0", "url": "jrelines/transaction/2.0.0/" } }
+        }
+        ```
+
+        **`train_{jrId}.json` のキーは jrId ではなく `screenCode`**（`/trainlocation/lines` の値）。
+        例: 中央線快速 `train_57.json`、山手線 `train_68.json`（山手線のみ `yamanote/` ルート）。
+
+        `screen_def_master.zip` の中身は `screen_def_master_<screenCode>.json` で、
+        駅・駅間の `tiles`（`tileId`, `type: station|betweenStations`, `definition.stationName`）を持つ。
+        本体 JSON の `trainInfo[].tileId` がこの `tileId` に対応する。
+
+        実測で 200 だった screenCode（staging / jrelines）:
+        `4, 6, 14, 16, 17, 31, 32, 33, 34, 35, 40, 41, 43, 44, 45, 47, 49, 52, 53, 54, 55, 56, 57, 58, 60, 63, 69, 70, 71, 73, 77, 78, 79, 82, 87, 88, 89, 101-1, 101-3, 901, 903, 904, 67-1, 102-8, 102-12, 102-16`。
+        地下鉄（`openType: 2`）は外部アプリに委譲され `train_{screenCode}.json` は無い。
+
+        サンプル: `spec/samples/trainlocation_train_57.json`、`spec/samples/trainlocation_lines.json`。
       parameters:
         - name: path
           in: path
@@ -417,7 +442,7 @@ paths:
           content:
             application/json: {}
             application/zip: {}
-      x-unverified: true
+
 
 components:
   securitySchemes:

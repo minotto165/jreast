@@ -80,7 +80,10 @@
 
 <main class="mx-auto max-w-3xl px-5 py-10">
 	<header class="mb-8">
-		<h1 class="text-lg font-semibold tracking-tight">jreast</h1>
+		<div class="flex items-baseline justify-between gap-4">
+			<h1 class="text-lg font-semibold tracking-tight">jreast</h1>
+			<a href="/trainlocation" class="text-xs text-neutral-500 underline-offset-2 hover:underline">走行位置へ</a>
+		</div>
 		<p class="mt-1 text-sm text-neutral-500">
 			JR東日本アプリの内部 API（<code class="font-mono text-[11px]">/com/api/mix/routes</code>）で経路を引く。
 		</p>

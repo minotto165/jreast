@@ -84,3 +84,91 @@ export type TrainLocationLine = {
 	storeUrl: string | null;
 	openType: string | null;
 };
+
+// ---- 走行位置（trainlocation） ----
+
+export type TrainLocationVersions = {
+	screenDefMaster?: { current?: { version: string; url: string } };
+	transaction?: { current?: { version: string; url: string } };
+	[key: string]: unknown;
+};
+
+export type TrainLocationTile = {
+	type: string;
+	tileId: string;
+	definition?: {
+		stationName?: { ja: string };
+		stationCode?: number;
+		stationNumberings?: { string: string; materialCode?: string }[];
+		threeLetterCodes?: { string: string }[];
+	};
+};
+
+export type TrainLocationScreenDef = {
+	screenDef: {
+		screenCode: string;
+		infoType?: string;
+		screenHeader?: { screenName?: { ja: string }; lineColorCode?: string };
+		directionLabel?: { header?: { ja: string }; footer?: { ja: string } };
+		tiles: TrainLocationTile[];
+	};
+};
+
+export type TrainLocationTrain = {
+	infoType?: string;
+	trainNo: string;
+	delayMinute?: { value: number; valid: boolean; significantDelay?: { flag: boolean } };
+	cars?: { value: number; valid: boolean };
+	type?: { fullName?: { ja: string }; abbreviated?: { ja: string }; valid?: boolean };
+	organizationBasicInfo?: {
+		lineCode?: number;
+		lineColorCode?: string;
+		lineName?: { ja: string };
+		destination?: { fullName?: { ja: string }; abbreviated?: { ja: string }; valid?: boolean };
+	}[];
+};
+
+export type TrainLane = {
+	lane1?: { trains?: TrainLocationTrain[] };
+	lane2?: { trains?: TrainLocationTrain[] };
+};
+
+export type TrainLocationInfoEntry = {
+	tileId: string;
+	rightSide?: TrainLane;
+	leftSide?: TrainLane;
+	innerCircle?: TrainLane;
+	outerCircle?: TrainLane;
+};
+
+export type TrainLocationData = {
+	screenCode: string;
+	dateTime?: string;
+	trainInfo: TrainLocationInfoEntry[];
+};
+
+/** UI が必要とする形に正規化した走行位置 */
+export type TrainLocationView = {
+	screenCode: string;
+	lineName: string;
+	lineColor: string;
+	dateTime: string | null;
+	direction: { header: string | null; footer: string | null };
+	tiles: {
+		tileId: string;
+		kind: 'station' | 'between';
+		stationName: string | null;
+		stationNumbering: string | null;
+	}[];
+	trains: {
+		tileId: string;
+		side: string;
+		sideLabel: string;
+		trainNo: string;
+		type: string;
+		destination: string;
+		lineName: string;
+		delay: number;
+		cars: number | null;
+	}[];
+};
