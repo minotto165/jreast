@@ -390,7 +390,7 @@
 								class="relative mt-1.5 block w-full text-left transition active:scale-[0.99]"
 								style="height:{col.height}px"
 							>
-								<span class="absolute inset-0 rounded-[26px] bg-[#26292d]"></span>
+								<span class="absolute inset-0 rounded-full bg-[#26292d]"></span>
 								<span class="absolute inset-x-0 top-3 bottom-3 flex flex-col items-center">
 									{#each legs as leg, li (li)}
 										<span
@@ -398,7 +398,7 @@
 											style="flex:{leg.minutes} 1 0%"
 										>
 											<span
-												class="absolute inset-y-0 left-1/2 w-6 -translate-x-1/2 rounded-full"
+												class="absolute inset-y-0 left-1/2 w-1.5 -translate-x-1/2 rounded-full"
 												style="background:{leg.color}"
 											></span>
 											<img
@@ -540,7 +540,7 @@
 								class="z-10 size-7 shrink-0 rounded-md"
 							/>
 							<span
-								class="my-1 w-[3px] flex-1 rounded-full"
+								class="my-1 w-1.5 flex-1 rounded-full"
 								style="background:{line.color ?? '#8b939b'}"
 							></span>
 							<span class="pb-1 font-mono text-[10px] text-muted">{times.arrive ?? '—'}</span>

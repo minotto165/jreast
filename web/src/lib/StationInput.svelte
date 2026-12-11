@@ -73,7 +73,7 @@
 	const inputClass = $derived(
 		variant === 'hero'
 			? 'w-full border-b-2 border-transparent bg-transparent pb-0.5 text-center text-[26px] font-bold leading-tight tracking-tight text-jre outline-none transition-colors placeholder:font-semibold placeholder:text-muted/40 focus:border-jre/60'
-			: 'w-full rounded-full border border-line bg-surface-2 py-2.5 pl-4 pr-12 text-[15px] font-semibold text-ink outline-none transition placeholder:font-normal placeholder:text-muted/60 focus:border-jre/70 focus:ring-2 focus:ring-jre/20'
+			: 'w-full rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 pr-12 text-[15px] font-semibold text-ink outline-none transition placeholder:font-normal placeholder:text-muted/60 focus:border-jre/70 focus:ring-2 focus:ring-jre/20'
 	);
 </script>
 
