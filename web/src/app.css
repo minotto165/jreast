@@ -1,18 +1,44 @@
 @import 'tailwindcss';
 
 @theme {
-	--font-sans: ui-sans-serif, system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+	--font-sans:
+		ui-sans-serif, system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
 	--font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+	--color-bg: #0a0b0d;
+	--color-surface: #16191d;
+	--color-surface-2: #20252a;
+	--color-line: #2b3238;
+	--color-ink: #eef2f4;
+	--color-muted: #8d99a3;
+	--color-jre: #33a06b;
+	--color-jre-deep: #1d7c50;
+	--color-warn: #f2a33c;
+	--color-danger: #e4605b;
 }
 
 html {
-	background: var(--color-neutral-50);
-	color: var(--color-neutral-900);
+	background: var(--color-bg);
+	color: var(--color-ink);
+	-webkit-tap-highlight-color: transparent;
 }
 
-@media (prefers-color-scheme: dark) {
-	html {
-		background: var(--color-neutral-950);
-		color: var(--color-neutral-100);
-	}
+body {
+	font-feature-settings: 'palt' 1;
+}
+
+::selection {
+	background: color-mix(in oklab, var(--color-jre) 40%, transparent);
+}
+
+input[type='datetime-local'] {
+	color-scheme: dark;
+}
+
+/* 片手で押しやすいよう、路線チップの横スクロールバーは隠す */
+.no-scrollbar {
+	scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+	display: none;
 }

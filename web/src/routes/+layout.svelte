@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import favicon from '#lib/assets/favicon.svg';
+	import AppNav from '#lib/AppNav.svelte';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -11,4 +12,7 @@
 	<title>jreast</title>
 </svelte:head>
 
-{@render children()}
+<div class="min-h-dvh bg-bg pb-20 text-ink">
+	{@render children()}
+</div>
+<AppNav />

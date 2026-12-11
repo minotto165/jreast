@@ -1,6 +1,6 @@
 <script lang="ts">
 	import StationInput from '#lib/StationInput.svelte';
-	import { fmtDuration, summarize, yen } from '#lib/route';
+	import { fmtDuration, lineTimes, summarize, yen } from '#lib/route';
 	import type { Route, Station } from '#lib/types';
 
 	const pad = (n: number) => String(n).padStart(2, '0');
@@ -23,6 +23,9 @@
 	let error = $state<string | null>(null);
 	let routes = $state<Route[]>([]);
 	let searched = $state(false);
+
+	const isWalk = (line: Route['lines'][number]) =>
+		line.name.includes('徒歩') || line.railKind === 'Go';
 
 	function swap() {
 		const tmp = from;
@@ -78,123 +81,201 @@
 	}
 </script>
 
-<main class="mx-auto max-w-3xl px-5 py-10">
-	<header class="mb-8">
-		<div class="flex items-baseline justify-between gap-4">
-			<h1 class="text-lg font-semibold tracking-tight">jreast</h1>
-			<a href="/trainlocation" class="text-xs text-neutral-500 underline-offset-2 hover:underline">走行位置へ</a>
+<svelte:head>
+	<title>乗り換え案内 · jreast</title>
+</svelte:head>
+
+<main class="mx-auto max-w-2xl px-4 pt-6">
+	<header class="mb-5 flex items-end justify-between gap-4 px-1">
+		<div>
+			<p class="text-[10px] font-semibold tracking-[0.22em] text-jre">JR EAST</p>
+			<h1 class="mt-1 text-[22px] font-bold leading-none tracking-tight">乗り換え案内</h1>
 		</div>
-		<p class="mt-1 text-sm text-neutral-500">
-			JR東日本アプリの内部 API（<code class="font-mono text-[11px]">/com/api/mix/routes</code>）で経路を引く。
-		</p>
+		<p class="pb-0.5 text-[11px] text-muted">内部 API ビューア</p>
 	</header>
 
-	<form onsubmit={search} class="rounded border border-neutral-200 p-4 dark:border-neutral-800">
-		<div class="grid gap-3 sm:grid-cols-[1fr_auto_1fr]">
-			<StationInput label="出発" bind:value={from} />
-			<div class="flex items-end justify-center pb-1">
-				<button
-					type="button"
-					onclick={swap}
-					title="入れ替え"
-					class="rounded border border-neutral-300 px-2.5 py-2 text-sm text-neutral-600 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
-				>
-					⇄
-				</button>
+	<form onsubmit={search} class="rounded-3xl bg-surface p-4">
+		<div class="flex items-stretch gap-2">
+			<div class="flex min-w-0 flex-1 flex-col gap-2.5">
+				<StationInput label="出発" bind:value={from} />
+				<StationInput label="到着" bind:value={to} />
 			</div>
-			<StationInput label="到着" bind:value={to} />
+			<button
+				type="button"
+				onclick={swap}
+				title="出発と到着を入れ替え"
+				aria-label="出発と到着を入れ替え"
+				class="my-auto grid size-10 shrink-0 place-items-center rounded-full border border-line bg-surface-2 text-muted transition hover:text-ink active:scale-95"
+			>
+				<svg viewBox="0 0 24 24" class="size-4.5" fill="none" stroke="currentColor" stroke-width="2">
+					<path d="M7 4v13m0 0-3-3m3 3 3-3M17 20V7m0 0-3 3m3-3 3 3" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
+			</button>
 		</div>
 
-		<div class="mt-3 flex flex-wrap items-end gap-3">
-			<label class="flex flex-col gap-1 text-xs text-neutral-500">
-				日時
+		<div class="mt-4 flex items-center gap-3">
+			<label class="min-w-0 flex-1">
+				<span class="mb-1 block text-[10px] font-semibold tracking-[0.14em] text-muted">日時</span>
 				<input
 					type="datetime-local"
 					bind:value={when}
-					class="rounded border border-neutral-300 bg-transparent px-3 py-2 text-sm text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:text-neutral-100 dark:focus:border-neutral-300"
+					class="w-full rounded-2xl border border-line bg-surface-2 px-3.5 py-2.5 text-sm text-ink outline-none transition focus:border-jre/70 focus:ring-2 focus:ring-jre/25"
 				/>
 			</label>
 			<button
 				type="submit"
 				disabled={loading}
-				class="rounded bg-neutral-900 px-5 py-2 text-sm font-medium text-white disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-900"
+				class="mt-5 grid size-16 shrink-0 place-items-center rounded-full bg-jre text-[17px] font-bold tracking-wide text-white shadow-lg shadow-jre/25 transition active:scale-95 disabled:opacity-50"
 			>
-				{loading ? '検索中' : '検索'}
+				{loading ? '…' : 'GO!'}
 			</button>
 		</div>
 
 		{#if error}
-			<p class="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>
+			<p class="mt-3 rounded-xl bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</p>
 		{/if}
 	</form>
 
 	<section class="mt-6">
-		{#if searched && !loading && routes.length === 0 && !error}
-			<p class="text-sm text-neutral-500">経路が見つかりませんでした。</p>
-		{/if}
+		{#if loading}
+			<div class="flex flex-col gap-3">
+				{#each [0, 1, 2] as i (i)}
+					<div class="h-36 animate-pulse rounded-2xl bg-surface" style="animation-delay:{i * 120}ms"></div>
+				{/each}
+			</div>
+		{:else if searched && !error}
+			<div class="mb-2.5 flex items-baseline justify-between px-1">
+				<h2 class="text-[13px] font-semibold text-ink">検索結果</h2>
+				<span class="text-[11px] text-muted">{routes.length} 件</span>
+			</div>
 
-		<div class="flex flex-col gap-3">
-			{#each routes as route, ri (ri)}
-				{@const s = summarize(route)}
-				<article
-					class="overflow-hidden rounded border border-neutral-200 dark:border-neutral-800"
-				>
-					<div
-						class="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-neutral-200 bg-neutral-50 px-4 py-2.5 text-sm dark:border-neutral-800 dark:bg-neutral-900"
-					>
-						<span class="font-mono text-base font-medium tabular-nums text-neutral-900 dark:text-neutral-100">
-							{s.depart ?? '—'} → {s.arrive ?? '—'}
-						</span>
-						<span class="font-medium text-neutral-700 dark:text-neutral-300">{fmtDuration(s.duration)}</span>
-						<span class="text-neutral-500">乗換 {s.transfers}回</span>
-						<span class="ml-auto text-neutral-600 dark:text-neutral-400">
-							{yen(route.fareIc ?? route.fare)}
-						</span>
-					</div>
+			{#if routes.length === 0}
+				<p class="rounded-2xl bg-surface px-4 py-6 text-center text-sm text-muted">
+					経路が見つかりませんでした。
+				</p>
+			{/if}
 
-					<ol class="px-4 py-3">
-						{#each route.lines as line, li (li)}
-							<li class="flex gap-3 py-1.5">
-								<span
-									class="mt-1.5 w-1 shrink-0 self-stretch rounded-full"
-									style="background:{line.color ?? '#888'}"
-								></span>
-								<div class="min-w-0 flex-1">
-									<div class="flex items-baseline justify-between gap-2">
-										<span class="truncate text-sm font-medium text-neutral-900 dark:text-neutral-100">
-											{line.name}
-										</span>
-										<span class="shrink-0 font-mono text-xs tabular-nums text-neutral-600 dark:text-neutral-400">
-											{line.from.viaTimetable?.departure?.date ?? '—'}–{line.to.viaTimetable?.arrival?.date ??
-												line.to.viaTimetable?.departure?.date ??
-												'—'}
-										</span>
+			<div class="flex flex-col gap-3">
+				{#each routes as route, ri (ri)}
+					{@const s = summarize(route)}
+					<article class="overflow-hidden rounded-2xl bg-surface">
+						<div class="px-4 pt-3.5">
+							<div class="flex items-baseline gap-2">
+								<span class="font-mono text-[23px] font-bold leading-none tracking-tight tabular-nums">
+									{s.depart ?? '—'}
+								</span>
+								<svg viewBox="0 0 24 24" class="size-3.5 translate-y-0.5 text-muted" fill="none" stroke="currentColor" stroke-width="2.4">
+									<path d="M5 12h13m0 0-5-5m5 5-5 5" stroke-linecap="round" stroke-linejoin="round" />
+								</svg>
+								<span class="font-mono text-[23px] font-bold leading-none tracking-tight tabular-nums">
+									{s.arrive ?? '—'}
+								</span>
+								<span class="ml-auto text-[11px] text-muted">{fmtDuration(s.duration)}</span>
+							</div>
+							<div class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted">
+								<span>乗換 {s.transfers} 回</span>
+								<span class="opacity-40">·</span>
+								<span>{yen(route.fareIc ?? route.fare)}</span>
+								{#if s.distanceM}
+									<span class="opacity-40">·</span>
+									<span>{(s.distanceM / 1000).toFixed(1)}km</span>
+								{/if}
+							</div>
+						</div>
+
+						<ol class="mt-3 px-4 pb-2">
+							{#each route.lines as line, li (li)}
+								{@const walk = isWalk(line)}
+								{@const times = lineTimes(route, li)}
+								<li class="flex gap-3">
+									<div class="relative w-4 shrink-0">
+										{#if walk}
+											<span class="absolute left-1/2 top-2 size-2.5 -translate-x-1/2 rounded-full border-2 border-line bg-surface"></span>
+										{:else}
+											<span
+												class="absolute left-1/2 top-2 size-2.5 -translate-x-1/2 rounded-full ring-2 ring-surface"
+												style="background:{line.color ?? '#8d99a3'}"
+											></span>
+										{/if}
+										{#if li < route.lines.length - 1}
+											<span
+												class="absolute left-1/2 top-6 bottom-0 w-[3px] -translate-x-1/2 rounded-full {walk
+													? 'border-l-2 border-dashed border-line bg-transparent'
+													: ''}"
+												style={walk ? '' : `background:${line.color ?? '#8d99a3'};opacity:0.85`}
+											></span>
+										{/if}
 									</div>
-									<p class="mt-0.5 truncate text-xs text-neutral-500">
-										{stationNameFor(route, li, 'from')}
-										{#if line.from.platformName}
-											<span class="text-neutral-400">・{line.from.platformName}番線</span>
-										{/if}
-										→ {stationNameFor(route, li, 'to')}
-										{#if line.to.platformName}
-											<span class="text-neutral-400">・{line.to.platformName}番線</span>
-										{/if}
-										{#if line.boundFor}
-											<span class="text-neutral-400">（{line.boundFor}）</span>
-										{/if}
-									</p>
-								</div>
-							</li>
-						{/each}
-					</ol>
 
-					{#if s.distanceM}
-						<p class="border-t border-neutral-100 px-4 py-1.5 font-mono text-[11px] text-neutral-400 dark:border-neutral-900">
-							{(s.distanceM / 1000).toFixed(1)}km
-						</p>
-					{/if}
-				</article>
-			{/each}
-		</div>
+									<div class="min-w-0 flex-1 pb-4">
+										<div class="flex items-baseline gap-2">
+											<span class="min-w-0 truncate text-[13.5px] font-semibold {walk ? 'text-muted' : ''}">
+												{#if walk}
+													徒歩
+												{:else}
+													{line.name}
+												{/if}
+											</span>
+											{#if walk && line.timeOnBoard}
+												<span class="shrink-0 text-[11px] text-muted">{line.timeOnBoard}分</span>
+											{:else}
+												<span class="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-muted">
+													{times.depart ?? '—'}–{times.arrive ?? '—'}
+												</span>
+											{/if}
+										</div>
+
+										{#if !walk}
+											<p class="mt-0.5 truncate text-[11px] text-muted">
+												{stationNameFor(route, li, 'from')} → {stationNameFor(route, li, 'to')}
+												{#if line.boundFor}
+													<span class="text-muted/70">・{line.boundFor} 方面</span>
+												{/if}
+											</p>
+
+											{#if line.from.platformName || line.to.platformName}
+												<div class="mt-1.5 flex flex-wrap gap-1.5">
+													{#if line.from.platformName}
+														<span class="rounded-md border border-line px-1.5 py-0.5 text-[10px] text-muted">
+															{line.from.platformName} 番線 発
+														</span>
+													{/if}
+													{#if line.to.platformName}
+														<span class="rounded-md border border-line px-1.5 py-0.5 text-[10px] text-muted">
+															{line.to.platformName} 番線 着
+														</span>
+													{/if}
+												</div>
+											{/if}
+
+											{#if line.hasServiceStatus && line.serviceStatus?.delayStatus}
+												<div class="mt-2 flex items-start gap-2 rounded-xl border border-warn/25 bg-warn/10 px-2.5 py-2">
+													<svg viewBox="0 0 24 24" class="mt-px size-3.5 shrink-0 text-warn" fill="currentColor">
+														<path d="M12 3 2.5 20h19L12 3Zm0 5.5a1 1 0 0 1 1 1v4.5a1 1 0 0 1-2 0V9.5a1 1 0 0 1 1-1Zm0 8a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4Z" />
+													</svg>
+													<div class="min-w-0">
+														<p class="text-[11px] font-semibold leading-snug text-warn">
+															{line.serviceStatus.delayStatus}
+															{#if line.serviceStatus.delayMinute}
+																<span class="ml-1 font-normal">{line.serviceStatus.delayMinute}</span>
+															{/if}
+														</p>
+														{#if line.serviceStatus.delayReason}
+															<p class="mt-0.5 text-[10px] leading-snug text-warn/80">
+																{line.serviceStatus.delayReason}
+															</p>
+														{/if}
+													</div>
+												</div>
+											{/if}
+										{/if}
+									</div>
+								</li>
+							{/each}
+						</ol>
+					</article>
+				{/each}
+			</div>
+		{/if}
 	</section>
 </main>

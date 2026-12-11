@@ -3,7 +3,7 @@
 
 	let {
 		label,
-		placeholder = '駅名',
+		placeholder = '駅名を入力',
 		value = $bindable<Station | null>(null)
 	}: {
 		label: string;
@@ -69,8 +69,8 @@
 	}
 </script>
 
-<label class="relative flex flex-col gap-1 text-xs text-neutral-500">
-	{label}
+<label class="relative block">
+	<span class="mb-1 block text-[10px] font-semibold tracking-[0.14em] text-muted">{label}</span>
 	<input
 		bind:value={query}
 		{placeholder}
@@ -81,17 +81,17 @@
 		}}
 		onblur={() => setTimeout(() => (open = false), 120)}
 		autocomplete="off"
-		class="w-full rounded border border-neutral-300 bg-transparent px-3 py-2 text-base text-neutral-900 outline-none focus:border-neutral-900 dark:border-neutral-700 dark:text-neutral-100 dark:focus:border-neutral-300"
+		class="w-full rounded-2xl border border-line bg-surface-2 px-4 py-3 pr-14 text-[17px] font-semibold text-ink outline-none transition placeholder:font-normal placeholder:text-muted/60 focus:border-jre/70 focus:ring-2 focus:ring-jre/25"
 	/>
 	{#if value}
-		<span class="absolute right-2 bottom-2.5 font-mono text-[10px] text-neutral-400">
+		<span class="absolute right-3.5 bottom-3.5 font-mono text-[10px] text-muted/70">
 			{value.valStationId}
 		</span>
 	{/if}
 
 	{#if open}
 		<ul
-			class="absolute top-full z-10 mt-1 max-h-64 w-full overflow-auto rounded border border-neutral-200 bg-white py-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-900"
+			class="absolute top-full z-20 mt-1.5 max-h-64 w-full overflow-auto rounded-2xl border border-line bg-surface-2 py-1 shadow-2xl shadow-black/60"
 		>
 			{#each items as station, i (station.valStationId + station.stationName)}
 				<li>
@@ -101,13 +101,13 @@
 							e.preventDefault();
 							choose(station);
 						}}
-						class="flex w-full items-baseline justify-between gap-3 px-3 py-1.5 text-left text-sm {i ===
+						class="flex w-full items-baseline justify-between gap-3 px-4 py-2.5 text-left text-sm transition-colors {i ===
 						highlighted
-							? 'bg-neutral-100 dark:bg-neutral-800'
-							: 'hover:bg-neutral-100 dark:hover:bg-neutral-800'}"
+							? 'bg-jre/15 text-ink'
+							: 'text-ink hover:bg-white/5'}"
 					>
-						<span class="truncate text-neutral-900 dark:text-neutral-100">{station.stationName}</span>
-						<span class="shrink-0 font-mono text-[10px] text-neutral-400">{station.valStationId}</span>
+						<span class="truncate">{station.stationName}</span>
+						<span class="shrink-0 font-mono text-[10px] text-muted">{station.valStationId}</span>
 					</button>
 				</li>
 			{/each}
