@@ -1,6 +1,6 @@
 <script lang="ts">
 	import StationInput from '#lib/StationInput.svelte';
-	import { fmtDuration, lineTimes, summarize, yen } from '#lib/route';
+	import { duration, fmtDuration, lineTimes, summarize, yen } from '#lib/route';
 	import type { Line, Route, Station } from '#lib/types';
 
 	const pad = (n: number) => String(n).padStart(2, '0');
@@ -25,6 +25,21 @@
 	const isWalk = (line: Line) => line.name.includes('徒歩') || line.railKind === 'Go';
 	const ridesOf = (route: Route) =>
 		route.lines.map((line, index) => ({ line, index })).filter(({ line }) => !isWalk(line));
+
+	const toMin = (t: string) => {
+		const [h, m] = t.split(':').map(Number);
+		return h * 60 + m;
+	};
+
+	function legsOf(route: Route) {
+		return ridesOf(route).map(({ line, index }) => ({
+			color: line.color ?? '#8b939b',
+			badge: badge(line),
+			minutes: Math.max(duration(line.from, line.to) ?? Number(line.timeOnBoard) ?? 1, 1),
+			transfer: stationNameFor(route, index, 'to'),
+			label: line.name
+		}));
+	}
 	const badge = (line: Line) => line.name.replace(/^ＪＲ|^JR/, '').slice(0, 2);
 
 	let from = $state<Station | null>({ valStationId: '22828', stationName: '東京' });
@@ -96,6 +111,30 @@
 	});
 
 	const tagColor: Record<string, string> = { 早: '#2f9e6b', 楽: '#2f7fa8', 安: '#d99a2b' };
+
+	const COL_W = 122;
+	const CHART_H = 380;
+	const TOP_PAD = 30;
+
+	const chart = $derived.by(() => {
+		const items: { route: Route; s: ReturnType<typeof summarize>; dep: number; arr: number }[] = [];
+		for (const route of sorted) {
+			const s = summarize(route);
+			if (!s.depart || !s.arrive) continue;
+			items.push({ route, s, dep: toMin(s.depart), arr: toMin(s.arrive) });
+		}
+		if (!items.length) return null;
+		const t0 = Math.min(...items.map((x) => x.dep));
+		const t1 = Math.max(...items.map((x) => x.arr));
+		const scale = CHART_H / Math.max(t1 - t0, 1);
+		const cols = items.map((x, i) => ({
+			...x,
+			left: i * COL_W,
+			top: TOP_PAD + (x.dep - t0) * scale,
+			height: Math.max((x.arr - x.dep) * scale, 120)
+		}));
+		return { cols, height: TOP_PAD + (t1 - t0) * scale + 120 };
+	});
 
 	function tagsFor(route: Route) {
 		const s = summarize(route);
@@ -327,58 +366,72 @@
 			</div>
 		</header>
 
-		{#if sorted.length === 0}
+		{#if !chart}
 			<p class="px-5 py-16 text-center text-[13px] text-muted">経路が見つかりませんでした。</p>
 		{:else}
-			<div class="no-scrollbar flex gap-2.5 overflow-x-auto px-5 py-4">
-				{#each sorted as route, ri (ri)}
-					{@const s = summarize(route)}
-					{@const rides = ridesOf(route)}
-					<button
-						type="button"
-						onclick={() => openDetail(route)}
-						class="flex w-[152px] shrink-0 flex-col rounded-2xl bg-surface px-3 pb-3 pt-2.5 text-left transition active:scale-[0.98]"
-					>
-						<div class="flex items-baseline justify-between">
-							<span class="font-mono text-[19px] font-bold leading-none tabular-nums">{s.depart ?? '—'}</span>
-							<span class="text-[10px] text-muted">{fmtDuration(s.duration)}</span>
-						</div>
+			<div class="no-scrollbar overflow-x-auto pb-2">
+				<div
+					class="relative"
+					style="height:{chart.height}px; width:{chart.cols.length * COL_W}px"
+				>
+					{#each chart.cols as col, ci (ci)}
+						{@const legs = legsOf(col.route)}
+						<div class="absolute px-1" style="left:{col.left}px; top:{col.top}px; width:118px">
+							<div class="flex items-baseline justify-between px-0.5">
+								<span class="font-mono text-[13px] font-bold leading-none tabular-nums">
+									{col.s.depart}
+								</span>
+								<span class="text-[10px] text-muted">{fmtDuration(col.s.duration)}</span>
+							</div>
 
-						<div class="mt-2 flex min-h-[104px] flex-col">
-							{#each rides as entry, i (i)}
-								<div class="flex flex-1 gap-2">
-									<div class="flex flex-col items-center">
+							<button
+								type="button"
+								onclick={() => openDetail(col.route)}
+								class="relative mt-1.5 block w-full text-left transition active:scale-[0.99]"
+								style="height:{col.height}px"
+							>
+								<span class="absolute inset-0 rounded-[26px] bg-[#26292d]"></span>
+								<span class="absolute inset-x-0 top-3 bottom-3 flex flex-col items-center">
+									{#each legs as leg, li (li)}
 										<span
-											class="grid size-6 shrink-0 place-items-center rounded-full text-[8px] font-bold leading-none text-white"
-											style="background:{entry.line.color ?? '#8b939b'}"
+											class="relative flex w-full flex-col items-center"
+											style="flex:{leg.minutes} 1 0%"
 										>
-											{badge(entry.line)}
+											<span
+												class="absolute inset-y-0 left-1/2 w-6 -translate-x-1/2 rounded-full"
+												style="background:{leg.color}"
+											></span>
+											<span
+												class="relative z-10 mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border border-black/25 text-[8px] font-bold leading-none text-white"
+												style="background:{leg.color}"
+											>
+												{leg.badge}
+											</span>
+											{#if li < legs.length - 1}
+												<span
+													class="relative z-10 my-auto max-w-[84px] truncate rounded bg-[#26292d]/95 px-1 text-center text-[9px] font-semibold leading-tight text-ink"
+												>
+													{leg.transfer}
+												</span>
+											{/if}
 										</span>
-										<span
-											class="my-0.5 w-1 flex-1 rounded-full"
-											style="background:{entry.line.color ?? '#8b939b'}"
-										></span>
-									</div>
-									{#if i < rides.length - 1}
-										<span class="pb-1 text-[9px] leading-tight text-muted">
-											{stationNameFor(route, entry.index, 'to')}
-										</span>
-									{/if}
-								</div>
-							{/each}
-						</div>
+									{/each}
+								</span>
+							</button>
 
-						<div class="mt-1 flex items-end justify-between">
-							<span class="rounded-full bg-white/[0.06] px-2 py-0.5 text-[9px] text-muted">
-								乗換 {s.transfers}回
-							</span>
-							<span class="font-mono text-[17px] font-bold leading-none tabular-nums">{s.arrive ?? '—'}</span>
-						</div>
-
-						<div class="mt-2 flex items-center gap-1">
-							<span class="text-[11px] text-muted">{yen(route.fareIc ?? route.fare)}</span>
-							<span class="ml-auto flex gap-1">
-								{#each tagsFor(route) as tag (tag)}
+							<div class="relative z-10 -mt-3 flex justify-center">
+								<span class="rounded-full border border-white/10 bg-bg px-2 py-0.5 text-[9px] text-muted">
+									乗換 {col.s.transfers}回
+								</span>
+							</div>
+							<p class="mt-1 text-center font-mono text-[15px] font-bold leading-none tabular-nums">
+								{col.s.arrive}
+							</p>
+							<p class="mt-1 text-center text-[10px] text-muted">
+								{yen(col.route.fareIc ?? col.route.fare)}
+							</p>
+							<div class="mt-1 flex justify-center gap-1">
+								{#each tagsFor(col.route) as tag (tag)}
 									<span
 										class="rounded-full px-1.5 py-0.5 text-[9px] font-bold leading-none text-white"
 										style="background:{tagColor[tag]}"
@@ -386,12 +439,14 @@
 										{tag}
 									</span>
 								{/each}
-							</span>
+							</div>
 						</div>
-					</button>
-				{/each}
+					{/each}
+				</div>
 			</div>
-			<p class="px-5 pb-4 text-[10px] text-muted/70">経路をタップすると詳細を表示します</p>
+			<p class="px-5 pb-4 pt-1 text-[10px] text-muted/70">
+				縦軸は時刻。経路をタップすると詳細を表示します。
+			</p>
 		{/if}
 	</main>
 {:else if mode === 'detail' && detail}
