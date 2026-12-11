@@ -1,5 +1,6 @@
 <script lang="ts">
 	import StationInput from '#lib/StationInput.svelte';
+	import { lineIconSrc } from '#lib/lineicon';
 	import type { Station, TrainLocationLine, TrainLocationView } from '#lib/types';
 
 	let station = $state<Station | null>({ valStationId: '22828', stationName: '東京' });
@@ -16,8 +17,6 @@
 
 	const colorOf = (line: TrainLocationLine | null) =>
 		line?.lineColor ? `#${line.lineColor}` : '#8b939b';
-	const badgeOf = (line: TrainLocationLine) =>
-		line.lineName.replace(/^ＪＲ|^JR/, '').replace(/新幹線$/, '').slice(0, 2);
 
 	function fmtUpdated(raw: string | null) {
 		if (!raw) return null;
@@ -164,12 +163,11 @@
 						onclick={() => openLine(line)}
 						class="flex items-center gap-3 rounded-xl bg-surface px-3 py-3 text-left transition active:scale-[0.99]"
 					>
-						<span
-							class="grid size-8 shrink-0 place-items-center rounded-md border-2 bg-white text-[10px] font-bold leading-none"
-							style="border-color:{colorOf(line)};color:{colorOf(line)}"
-						>
-							{badgeOf(line)}
-						</span>
+						<img
+							src={lineIconSrc(line.iconName)}
+							alt=""
+							class="size-8 shrink-0 rounded-[6px]"
+						/>
 						<span class="min-w-0 flex-1">
 							<span class="block truncate text-[14px] font-bold leading-tight">{line.lineName}</span>
 							{#if line.section}

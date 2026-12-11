@@ -1,5 +1,6 @@
 <script lang="ts">
 	import StationInput from '#lib/StationInput.svelte';
+	import { lineIconSrc } from '#lib/lineicon';
 	import { duration, fmtDuration, lineTimes, summarize, yen } from '#lib/route';
 	import type { Line, Route, Station } from '#lib/types';
 
@@ -34,13 +35,12 @@
 	function legsOf(route: Route) {
 		return ridesOf(route).map(({ line, index }) => ({
 			color: line.color ?? '#8b939b',
-			badge: badge(line),
+			icon: lineIconSrc(line.iconName, line.railKind),
 			minutes: Math.max(duration(line.from, line.to) ?? Number(line.timeOnBoard) ?? 1, 1),
 			transfer: stationNameFor(route, index, 'to'),
 			label: line.name
 		}));
 	}
-	const badge = (line: Line) => line.name.replace(/^ＪＲ|^JR/, '').slice(0, 2);
 
 	let from = $state<Station | null>({ valStationId: '22828', stationName: '東京' });
 	let to = $state<Station | null>({ valStationId: '22741', stationName: '新宿' });
@@ -401,12 +401,11 @@
 												class="absolute inset-y-0 left-1/2 w-6 -translate-x-1/2 rounded-full"
 												style="background:{leg.color}"
 											></span>
-											<span
-												class="relative z-10 mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border border-black/25 text-[8px] font-bold leading-none text-white"
-												style="background:{leg.color}"
-											>
-												{leg.badge}
-											</span>
+											<img
+												src={leg.icon}
+												alt=""
+												class="relative z-10 mt-0.5 size-6 shrink-0 rounded-[5px]"
+											/>
 											{#if li < legs.length - 1}
 												<span
 													class="relative z-10 my-auto max-w-[84px] truncate rounded bg-[#26292d]/95 px-1 text-center text-[9px] font-semibold leading-tight text-ink"
@@ -518,10 +517,7 @@
 								<path d={chevron} stroke-linecap="round" stroke-linejoin="round" />
 							</svg>
 						</span>
-						<svg viewBox="0 0 24 24" class="mt-0.5 size-4 text-muted" fill="none" stroke="currentColor" stroke-width="1.8">
-							<circle cx="13" cy="4.5" r="1.7" />
-							<path d="M13.5 8.5 11 11l1.5 2.5L10 18m3.5-9.5 2 2.5H19M12.5 13.5l3 4.5" stroke-linecap="round" stroke-linejoin="round" />
-						</svg>
+						<img src="/icons/ic_lineicon_walking.svg" alt="" class="mt-0.5 size-4 rounded-[3px]" />
 						<span class="mt-0.5 text-[11px] text-muted">{line.timeOnBoard ?? '—'}分</span>
 					</li>
 				{:else}
@@ -538,12 +534,11 @@
 						</div>
 
 						<div class="relative flex w-7 shrink-0 flex-col items-center">
-							<span
-								class="z-10 grid size-7 place-items-center rounded-full text-[9px] font-bold leading-none text-white"
-								style="background:{line.color ?? '#8b939b'}"
-							>
-								{badge(line)}
-							</span>
+							<img
+								src={lineIconSrc(line.iconName, line.railKind)}
+								alt=""
+								class="z-10 size-7 shrink-0 rounded-md"
+							/>
 							<span
 								class="my-1 w-1.5 flex-1 rounded-full"
 								style="background:{line.color ?? '#8b939b'}"
