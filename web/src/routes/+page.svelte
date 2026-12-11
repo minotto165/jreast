@@ -401,11 +401,9 @@
 												class="absolute inset-y-0 left-1/2 w-2.5 -translate-x-1/2 rounded-full"
 												style="background:{leg.color}"
 											></span>
-											<img
-												src={leg.icon}
-												alt=""
-												class="relative z-10 mt-0.5 size-6 shrink-0 rounded-[5px]"
-											/>
+											<span class="relative z-10 mt-0.5 shrink-0 rounded-[7px] bg-[#26292d] p-[2px]">
+												<img src={leg.icon} alt="" class="size-6 shrink-0 rounded-[5px]" />
+											</span>
 											{#if li < legs.length - 1}
 												<span
 													class="relative z-10 my-auto max-w-[84px] truncate rounded bg-[#26292d]/95 px-1 text-center text-[9px] font-semibold leading-tight text-ink"
