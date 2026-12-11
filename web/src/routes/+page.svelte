@@ -1,31 +1,48 @@
 <script lang="ts">
 	import StationInput from '#lib/StationInput.svelte';
 	import { fmtDuration, lineTimes, summarize, yen } from '#lib/route';
-	import type { Route, Station } from '#lib/types';
+	import type { Line, Route, Station } from '#lib/types';
 
 	const pad = (n: number) => String(n).padStart(2, '0');
+	const WD = ['日', '月', '火', '水', '木', '金', '土'];
 
 	function localDatetime(d: Date) {
 		return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 	}
 
-	// 現在時刻を5分単位に切り上げる
 	function defaultWhen() {
 		const d = new Date();
 		d.setMinutes(Math.ceil((d.getMinutes() + 1) / 5) * 5, 0, 0);
 		return localDatetime(d);
 	}
 
+	function dateLabel(raw: string) {
+		const d = new Date(raw);
+		if (Number.isNaN(d.getTime())) return '';
+		return `${d.getMonth() + 1}月${d.getDate()}日(${WD[d.getDay()]})`;
+	}
+
+	const isWalk = (line: Line) => line.name.includes('徒歩') || line.railKind === 'Go';
+	const ridesOf = (route: Route) =>
+		route.lines.map((line, index) => ({ line, index })).filter(({ line }) => !isWalk(line));
+	const badge = (line: Line) => line.name.replace(/^ＪＲ|^JR/, '').slice(0, 2);
+
 	let from = $state<Station | null>({ valStationId: '22828', stationName: '東京' });
 	let to = $state<Station | null>({ valStationId: '22741', stationName: '新宿' });
 	let when = $state(defaultWhen());
+	let mode = $state<'search' | 'results' | 'detail'>('search');
+	let sort = $state<'all' | 'fast' | 'easy' | 'cheap'>('all');
+	let jrOnly = $state(false);
+	let showWhen = $state(false);
 	let loading = $state(false);
 	let error = $state<string | null>(null);
 	let routes = $state<Route[]>([]);
-	let searched = $state(false);
+	let detail = $state<Route | null>(null);
+	let toast = $state('');
 
-	const isWalk = (line: Route['lines'][number]) =>
-		line.name.includes('徒歩') || line.railKind === 'Go';
+	let searchedFrom = $state<Station | null>(null);
+	let searchedTo = $state<Station | null>(null);
+	let searchedWhen = $state('');
 
 	function swap() {
 		const tmp = from;
@@ -34,16 +51,64 @@
 	}
 
 	function stationNameFor(route: Route, index: number, side: 'from' | 'to') {
+		const start = searchedFrom ?? from;
+		const end = searchedTo ?? to;
 		if (side === 'from') {
-			if (index === 0) return from?.stationName ?? '';
+			if (index === 0) return start?.stationName ?? '';
 			return route.lines[index - 1].viaList.at(-1)?.name ?? '';
 		}
-		if (index === route.lines.length - 1) return to?.stationName ?? '';
+		if (index === route.lines.length - 1) return end?.stationName ?? '';
 		return route.lines[index].viaList.at(-1)?.name ?? '';
 	}
 
-	async function search(event: SubmitEvent) {
-		event.preventDefault();
+	const filtered = $derived(
+		jrOnly
+			? routes.filter(
+					(r) => r.lines.filter((l) => !isWalk(l)).every((l) => l.railKind === 'JR')
+				)
+			: routes
+	);
+
+	const sorted = $derived.by(() => {
+		const list = [...filtered];
+		if (sort === 'fast') {
+			list.sort((a, b) => (summarize(a).duration ?? 1e9) - (summarize(b).duration ?? 1e9));
+		} else if (sort === 'easy') {
+			list.sort((a, b) => summarize(a).transfers - summarize(b).transfers);
+		} else if (sort === 'cheap') {
+			list.sort(
+				(a, b) =>
+					Number(a.fareIc ?? a.fare ?? 1e9) - Number(b.fareIc ?? b.fare ?? 1e9)
+			);
+		}
+		return list;
+	});
+
+	const best = $derived.by(() => {
+		const d = filtered.map((r) => summarize(r).duration ?? 1e9);
+		const t = filtered.map((r) => summarize(r).transfers);
+		const f = filtered.map((r) => Number(r.fareIc ?? r.fare ?? 1e9));
+		return {
+			duration: d.length ? Math.min(...d) : 1e9,
+			transfers: t.length ? Math.min(...t) : 1e9,
+			fare: f.length ? Math.min(...f) : 1e9
+		};
+	});
+
+	const tagColor: Record<string, string> = { 早: '#2f9e6b', 楽: '#2f7fa8', 安: '#d99a2b' };
+
+	function tagsFor(route: Route) {
+		const s = summarize(route);
+		const fare = Number(route.fareIc ?? route.fare ?? 1e9);
+		return [
+			s.duration === best.duration ? '早' : '',
+			s.transfers === best.transfers ? '楽' : '',
+			fare === best.fare ? '安' : ''
+		].filter(Boolean);
+	}
+
+	async function search(event?: SubmitEvent) {
+		event?.preventDefault();
 		if (!from || !to) {
 			error = '出発駅と到着駅を選んでください';
 			return;
@@ -66,216 +131,418 @@
 		loading = true;
 		error = null;
 		routes = [];
-		searched = false;
 		try {
 			const res = await fetch(`/api/routes?${qs}`);
 			const data = await res.json();
 			if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
 			routes = data.routes ?? [];
+			searchedFrom = from;
+			searchedTo = to;
+			searchedWhen = when;
+			mode = 'results';
 		} catch (err) {
 			error = String(err);
 		} finally {
 			loading = false;
-			searched = true;
 		}
 	}
+
+	function openDetail(route: Route) {
+		detail = route;
+		mode = 'detail';
+	}
+
+	async function share() {
+		if (!detail) return;
+		const s = summarize(detail);
+		const text = `${s.depart} ${searchedFrom?.stationName} → ${searchedTo?.stationName} ${s.arrive} / ${detail.lines
+			.map((l) => l.name)
+			.join(' → ')}`;
+		try {
+			if (navigator.share) {
+				await navigator.share({ title: '乗り換え案内', text });
+			} else {
+				await navigator.clipboard.writeText(text);
+				toast = '経路をコピーしました';
+				setTimeout(() => (toast = ''), 1800);
+			}
+		} catch {
+			/* キャンセル */
+		}
+	}
+
+	const tabs = [
+		{ key: 'all', label: 'すべて' },
+		{ key: 'fast', label: '早' },
+		{ key: 'easy', label: '楽' },
+		{ key: 'cheap', label: '安' }
+	] as const;
+
+	function timeOfWhen(raw: string) {
+		return raw.split('T')[1] ?? '';
+	}
+
+	const chevron =
+		'M9 6l6 6-6 6';
 </script>
 
 <svelte:head>
 	<title>乗り換え案内 · jreast</title>
 </svelte:head>
 
-<main class="mx-auto max-w-2xl px-4 pt-6">
-	<header class="mb-5 flex items-end justify-between gap-4 px-1">
-		<div>
-			<p class="text-[10px] font-semibold tracking-[0.22em] text-jre">JR EAST</p>
-			<h1 class="mt-1 text-[22px] font-bold leading-none tracking-tight">乗り換え案内</h1>
-		</div>
-		<p class="pb-0.5 text-[11px] text-muted">内部 API ビューア</p>
-	</header>
+{#if mode === 'search'}
+	<main class="mx-auto flex min-h-[calc(100dvh-5rem)] max-w-2xl flex-col px-5 pt-1">
+		<header class="grid grid-cols-3 items-center py-2.5">
+			<span class="text-[10px] font-bold tracking-[0.18em] text-muted">JR EAST</span>
+			<span class="relative justify-self-center text-[13px] font-semibold text-jre">
+				検索
+				<span class="absolute inset-x-0 -bottom-1.5 h-0.5 rounded-full bg-jre"></span>
+			</span>
+			<a href="/trainlocation" class="justify-self-end text-[12px] font-semibold text-ink">走行位置</a>
+		</header>
 
-	<form onsubmit={search} class="rounded-3xl bg-surface p-4">
-		<div class="flex items-stretch gap-2">
-			<div class="flex min-w-0 flex-1 flex-col gap-2.5">
-				<StationInput label="出発" bind:value={from} />
-				<StationInput label="到着" bind:value={to} />
+		<form onsubmit={search} class="flex flex-1 flex-col">
+			<div class="flex flex-1 flex-col justify-center pb-4">
+				<div class="relative flex flex-col items-center gap-7">
+					<div class="flex items-baseline justify-center gap-2">
+						<div class="w-[min(66vw,16rem)]">
+							<StationInput variant="hero" placeholder="駅名" bind:value={from} />
+						</div>
+						<span class="shrink-0 text-[13px] font-semibold text-ink">から</span>
+					</div>
+
+					<button
+						type="button"
+						onclick={swap}
+						aria-label="出発と到着を入れ替え"
+						class="absolute left-0 top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-full bg-surface-2 text-muted transition active:scale-95"
+					>
+						<svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2.2">
+							<path d="M7 4v13m0 0-3-3m3 3 3-3M17 20V7m0 0-3 3m3-3 3 3" stroke-linecap="round" stroke-linejoin="round" />
+						</svg>
+					</button>
+
+					<div class="flex items-baseline justify-center gap-2">
+						<div class="w-[min(66vw,16rem)]">
+							<StationInput variant="hero" placeholder="駅名" bind:value={to} />
+						</div>
+						<span class="shrink-0 text-[13px] font-semibold text-ink">まで</span>
+					</div>
+				</div>
+
+				<div class="mt-6 flex flex-col items-center gap-3">
+					{#if showWhen}
+						<input
+							type="datetime-local"
+							bind:value={when}
+							class="rounded-xl border border-line bg-surface-2 px-3 py-2 text-center text-[13px] text-jre outline-none focus:border-jre/60"
+						/>
+					{:else}
+						<button
+							type="button"
+							onclick={() => (showWhen = true)}
+							class="text-[13px] font-semibold text-jre"
+						>
+							{timeOfWhen(when)} 出発
+						</button>
+					{/if}
+
+					<button
+						type="submit"
+						disabled={loading}
+						class="grid size-24 place-items-center rounded-full bg-jre text-[27px] font-bold tracking-tight text-white shadow-[0_12px_40px_-10px_rgba(47,158,107,0.65)] transition active:scale-95 disabled:opacity-60"
+					>
+						{loading ? '…' : 'GO!'}
+					</button>
+				</div>
+
+				{#if error}
+					<p class="mt-4 text-center text-[12px] text-danger">{error}</p>
+				{/if}
+			</div>
+
+			<div class="grid grid-cols-2 gap-2 pb-3">
+				<button
+					type="button"
+					onclick={() => (showWhen = !showWhen)}
+					class="rounded-lg bg-surface px-2 py-2.5 text-[11px] font-semibold transition {showWhen
+						? 'text-jre'
+						: 'text-muted'}"
+				>
+					日時指定
+				</button>
+				<button
+					type="button"
+					onclick={() => (jrOnly = !jrOnly)}
+					class="rounded-lg bg-surface px-2 py-2.5 text-[11px] font-semibold transition {jrOnly
+						? 'text-jre'
+						: 'text-muted'}"
+				>
+					JRのみ
+				</button>
+			</div>
+		</form>
+	</main>
+{:else if mode === 'results'}
+	<main class="mx-auto max-w-2xl">
+		<header class="px-5 pt-2">
+			<div class="grid grid-cols-3 items-center">
+				<button
+					type="button"
+					onclick={() => (mode = 'search')}
+					aria-label="検索に戻る"
+					class="justify-self-start rounded-full p-1.5 text-muted transition hover:text-ink"
+				>
+					<svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="2">
+						<path d="M15 5l-7 7 7 7" stroke-linecap="round" stroke-linejoin="round" />
+					</svg>
+				</button>
+				<div class="text-center">
+					<p class="text-[15px] font-bold leading-tight">
+						{searchedFrom?.stationName} → {searchedTo?.stationName}
+					</p>
+					<p class="mt-0.5 text-[10px] text-muted">
+						{dateLabel(searchedWhen)} {timeOfWhen(searchedWhen)} 出発
+					</p>
+				</div>
+				<span></span>
+			</div>
+
+			<div class="mt-3 flex border-b border-white/[0.06]">
+				{#each tabs as tab (tab.key)}
+					<button
+						type="button"
+						onclick={() => (sort = tab.key)}
+						class="relative flex-1 pb-2.5 pt-1 text-[13px] font-semibold transition-colors {sort ===
+						tab.key
+							? 'text-jre'
+							: 'text-muted'}"
+					>
+						{tab.label}
+						{#if sort === tab.key}
+							<span class="absolute inset-x-5 -bottom-px h-0.5 rounded-full bg-jre"></span>
+						{/if}
+					</button>
+				{/each}
+			</div>
+		</header>
+
+		{#if sorted.length === 0}
+			<p class="px-5 py-16 text-center text-[13px] text-muted">経路が見つかりませんでした。</p>
+		{:else}
+			<div class="no-scrollbar flex gap-2.5 overflow-x-auto px-5 py-4">
+				{#each sorted as route, ri (ri)}
+					{@const s = summarize(route)}
+					{@const rides = ridesOf(route)}
+					<button
+						type="button"
+						onclick={() => openDetail(route)}
+						class="flex w-[152px] shrink-0 flex-col rounded-2xl bg-surface px-3 pb-3 pt-2.5 text-left transition active:scale-[0.98]"
+					>
+						<div class="flex items-baseline justify-between">
+							<span class="font-mono text-[19px] font-bold leading-none tabular-nums">{s.depart ?? '—'}</span>
+							<span class="text-[10px] text-muted">{fmtDuration(s.duration)}</span>
+						</div>
+
+						<div class="mt-2 flex min-h-[104px] flex-col">
+							{#each rides as entry, i (i)}
+								<div class="flex flex-1 gap-2">
+									<div class="flex flex-col items-center">
+										<span
+											class="grid size-6 shrink-0 place-items-center rounded-full text-[8px] font-bold leading-none text-white"
+											style="background:{entry.line.color ?? '#8b939b'}"
+										>
+											{badge(entry.line)}
+										</span>
+										<span
+											class="my-0.5 w-1 flex-1 rounded-full"
+											style="background:{entry.line.color ?? '#8b939b'}"
+										></span>
+									</div>
+									{#if i < rides.length - 1}
+										<span class="pb-1 text-[9px] leading-tight text-muted">
+											{stationNameFor(route, entry.index, 'to')}
+										</span>
+									{/if}
+								</div>
+							{/each}
+						</div>
+
+						<div class="mt-1 flex items-end justify-between">
+							<span class="rounded-full bg-white/[0.06] px-2 py-0.5 text-[9px] text-muted">
+								乗換 {s.transfers}回
+							</span>
+							<span class="font-mono text-[17px] font-bold leading-none tabular-nums">{s.arrive ?? '—'}</span>
+						</div>
+
+						<div class="mt-2 flex items-center gap-1">
+							<span class="text-[11px] text-muted">{yen(route.fareIc ?? route.fare)}</span>
+							<span class="ml-auto flex gap-1">
+								{#each tagsFor(route) as tag (tag)}
+									<span
+										class="rounded-full px-1.5 py-0.5 text-[9px] font-bold leading-none text-white"
+										style="background:{tagColor[tag]}"
+									>
+										{tag}
+									</span>
+								{/each}
+							</span>
+						</div>
+					</button>
+				{/each}
+			</div>
+			<p class="px-5 pb-4 text-[10px] text-muted/70">経路をタップすると詳細を表示します</p>
+		{/if}
+	</main>
+{:else if mode === 'detail' && detail}
+	{@const s = summarize(detail)}
+	<main class="mx-auto max-w-2xl px-4 pb-6">
+		<header class="relative flex items-center justify-center py-3">
+			<button
+				type="button"
+				onclick={() => (mode = 'results')}
+				aria-label="経路一覧に戻る"
+				class="absolute left-0 rounded-full p-1.5 text-muted transition hover:text-ink"
+			>
+				<svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="2">
+					<path d="M15 5l-7 7 7 7" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
+			</button>
+			<div class="text-center">
+				<p class="font-mono text-[16px] font-bold leading-none tabular-nums">
+					{s.depart ?? '—'} → {s.arrive ?? '—'}
+				</p>
+				<p class="mt-1 text-[10px] text-muted">{dateLabel(searchedWhen)}</p>
 			</div>
 			<button
 				type="button"
-				onclick={swap}
-				title="出発と到着を入れ替え"
-				aria-label="出発と到着を入れ替え"
-				class="my-auto grid size-10 shrink-0 place-items-center rounded-full border border-line bg-surface-2 text-muted transition hover:text-ink active:scale-95"
+				onclick={share}
+				aria-label="共有"
+				class="absolute right-0 rounded-full p-1.5 text-muted transition hover:text-ink"
 			>
-				<svg viewBox="0 0 24 24" class="size-4.5" fill="none" stroke="currentColor" stroke-width="2">
-					<path d="M7 4v13m0 0-3-3m3 3 3-3M17 20V7m0 0-3 3m3-3 3 3" stroke-linecap="round" stroke-linejoin="round" />
+				<svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.8">
+					<path d="M12 3v12M12 3 8 7m4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
+			</button>
+		</header>
+
+		{#if toast}
+			<p class="mb-2 text-center text-[11px] text-jre">{toast}</p>
+		{/if}
+
+		<div class="border-t border-white/[0.06] pt-4">
+			<div class="flex items-center gap-2 px-1">
+				<span class="text-[17px] font-bold">{searchedFrom?.stationName}</span>
+				<span class="grid size-5 place-items-center rounded-full bg-jre text-white">
+					<svg viewBox="0 0 24 24" class="size-3" fill="none" stroke="currentColor" stroke-width="3">
+						<path d={chevron} stroke-linecap="round" stroke-linejoin="round" />
+					</svg>
+				</span>
+			</div>
+			<button
+				type="button"
+				onclick={() => (mode = 'search')}
+				class="mt-2 rounded-md border border-line px-2 py-1 text-[10px] text-muted"
+			>
+				出発時刻を変更
+				<svg viewBox="0 0 24 24" class="inline size-3 align-[-2px]" fill="none" stroke="currentColor" stroke-width="2.5">
+					<path d={chevron} stroke-linecap="round" stroke-linejoin="round" />
 				</svg>
 			</button>
 		</div>
 
-		<div class="mt-4 flex items-center gap-3">
-			<label class="min-w-0 flex-1">
-				<span class="mb-1 block text-[10px] font-semibold tracking-[0.14em] text-muted">日時</span>
-				<input
-					type="datetime-local"
-					bind:value={when}
-					class="w-full rounded-2xl border border-line bg-surface-2 px-3.5 py-2.5 text-sm text-ink outline-none transition focus:border-jre/70 focus:ring-2 focus:ring-jre/25"
-				/>
-			</label>
-			<button
-				type="submit"
-				disabled={loading}
-				class="mt-5 grid size-16 shrink-0 place-items-center rounded-full bg-jre text-[17px] font-bold tracking-wide text-white shadow-lg shadow-jre/25 transition active:scale-95 disabled:opacity-50"
-			>
-				{loading ? '…' : 'GO!'}
-			</button>
-		</div>
-
-		{#if error}
-			<p class="mt-3 rounded-xl bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</p>
-		{/if}
-	</form>
-
-	<section class="mt-6">
-		{#if loading}
-			<div class="flex flex-col gap-3">
-				{#each [0, 1, 2] as i (i)}
-					<div class="h-36 animate-pulse rounded-2xl bg-surface" style="animation-delay:{i * 120}ms"></div>
-				{/each}
-			</div>
-		{:else if searched && !error}
-			<div class="mb-2.5 flex items-baseline justify-between px-1">
-				<h2 class="text-[13px] font-semibold text-ink">検索結果</h2>
-				<span class="text-[11px] text-muted">{routes.length} 件</span>
-			</div>
-
-			{#if routes.length === 0}
-				<p class="rounded-2xl bg-surface px-4 py-6 text-center text-sm text-muted">
-					経路が見つかりませんでした。
-				</p>
-			{/if}
-
-			<div class="flex flex-col gap-3">
-				{#each routes as route, ri (ri)}
-					{@const s = summarize(route)}
-					<article class="overflow-hidden rounded-2xl bg-surface">
-						<div class="px-4 pt-3.5">
-							<div class="flex items-baseline gap-2">
-								<span class="font-mono text-[23px] font-bold leading-none tracking-tight tabular-nums">
-									{s.depart ?? '—'}
-								</span>
-								<svg viewBox="0 0 24 24" class="size-3.5 translate-y-0.5 text-muted" fill="none" stroke="currentColor" stroke-width="2.4">
-									<path d="M5 12h13m0 0-5-5m5 5-5 5" stroke-linecap="round" stroke-linejoin="round" />
-								</svg>
-								<span class="font-mono text-[23px] font-bold leading-none tracking-tight tabular-nums">
-									{s.arrive ?? '—'}
-								</span>
-								<span class="ml-auto text-[11px] text-muted">{fmtDuration(s.duration)}</span>
-							</div>
-							<div class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted">
-								<span>乗換 {s.transfers} 回</span>
-								<span class="opacity-40">·</span>
-								<span>{yen(route.fareIc ?? route.fare)}</span>
-								{#if s.distanceM}
-									<span class="opacity-40">·</span>
-									<span>{(s.distanceM / 1000).toFixed(1)}km</span>
-								{/if}
-							</div>
+		<ol class="mt-4">
+			{#each detail.lines as line, li (li)}
+				{@const walk = isWalk(line)}
+				{@const times = lineTimes(detail, li)}
+				{#if walk}
+					<li class="flex items-start gap-2 py-1 pl-[52px]">
+						<span class="text-[15px] font-bold">{stationNameFor(detail, li, 'from')}</span>
+						<span class="mt-0.5 grid size-4.5 place-items-center rounded-full bg-jre text-white">
+							<svg viewBox="0 0 24 24" class="size-2.5" fill="none" stroke="currentColor" stroke-width="3">
+								<path d={chevron} stroke-linecap="round" stroke-linejoin="round" />
+							</svg>
+						</span>
+						<svg viewBox="0 0 24 24" class="mt-0.5 size-4 text-muted" fill="none" stroke="currentColor" stroke-width="1.8">
+							<circle cx="13" cy="4.5" r="1.7" />
+							<path d="M13.5 8.5 11 11l1.5 2.5L10 18m3.5-9.5 2 2.5H19M12.5 13.5l3 4.5" stroke-linecap="round" stroke-linejoin="round" />
+						</svg>
+						<span class="mt-0.5 text-[11px] text-muted">{line.timeOnBoard ?? '—'}分</span>
+					</li>
+				{:else}
+					<li class="flex gap-3">
+						<div class="w-10 shrink-0 pt-2 text-right">
+							<p class="font-mono text-[13px] font-semibold leading-none tabular-nums">
+								{times.depart ?? '—'}
+							</p>
+							{#if line.from.platformName}
+								<p class="mt-1.5 inline-block rounded border border-line px-1 py-px text-[9px] text-muted">
+									{line.from.platformName}番線
+								</p>
+							{/if}
 						</div>
 
-						<ol class="mt-3 px-4 pb-2">
-							{#each route.lines as line, li (li)}
-								{@const walk = isWalk(line)}
-								{@const times = lineTimes(route, li)}
-								<li class="flex gap-3">
-									<div class="relative w-4 shrink-0">
-										{#if walk}
-											<span class="absolute left-1/2 top-2 size-2.5 -translate-x-1/2 rounded-full border-2 border-line bg-surface"></span>
-										{:else}
-											<span
-												class="absolute left-1/2 top-2 size-2.5 -translate-x-1/2 rounded-full ring-2 ring-surface"
-												style="background:{line.color ?? '#8d99a3'}"
-											></span>
-										{/if}
-										{#if li < route.lines.length - 1}
-											<span
-												class="absolute left-1/2 top-6 bottom-0 w-[3px] -translate-x-1/2 rounded-full {walk
-													? 'border-l-2 border-dashed border-line bg-transparent'
-													: ''}"
-												style={walk ? '' : `background:${line.color ?? '#8d99a3'};opacity:0.85`}
-											></span>
-										{/if}
-									</div>
+						<div class="relative flex w-7 shrink-0 flex-col items-center">
+							<span
+								class="z-10 grid size-7 place-items-center rounded-full text-[9px] font-bold leading-none text-white"
+								style="background:{line.color ?? '#8b939b'}"
+							>
+								{badge(line)}
+							</span>
+							<span
+								class="my-1 w-1.5 flex-1 rounded-full"
+								style="background:{line.color ?? '#8b939b'}"
+							></span>
+							<span class="pb-1 font-mono text-[10px] text-muted">{times.arrive ?? '—'}</span>
+						</div>
 
-									<div class="min-w-0 flex-1 pb-4">
-										<div class="flex items-baseline gap-2">
-											<span class="min-w-0 truncate text-[13.5px] font-semibold {walk ? 'text-muted' : ''}">
-												{#if walk}
-													徒歩
-												{:else}
-													{line.name}
-												{/if}
-											</span>
-											{#if walk && line.timeOnBoard}
-												<span class="shrink-0 text-[11px] text-muted">{line.timeOnBoard}分</span>
-											{:else}
-												<span class="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-muted">
-													{times.depart ?? '—'}–{times.arrive ?? '—'}
-												</span>
+						<div class="min-w-0 flex-1 pb-4 pt-1.5">
+							<p class="text-[15px] font-bold leading-tight">{line.name}</p>
+							<p class="mt-0.5 truncate text-[10px] text-muted">
+								{stationNameFor(detail, li, 'from')} → {stationNameFor(detail, li, 'to')}
+								{#if line.boundFor}
+									<span class="text-muted/70">・{line.boundFor}行</span>
+								{/if}
+								{#if line.timeOnBoard && !line.boundFor}
+									<span class="text-muted/70">・{line.timeOnBoard}分</span>
+								{/if}
+							</p>
+
+							{#if line.hasServiceStatus && line.serviceStatus?.delayStatus}
+								<div class="mt-2 flex items-center gap-2.5 rounded-lg bg-surface px-3 py-2">
+									<svg viewBox="0 0 24 24" class="size-4 shrink-0 text-warn" fill="currentColor">
+										<path d="M12 3 2.5 20h19L12 3Zm0 5.5a1 1 0 0 1 1 1v4.5a1 1 0 0 1-2 0V9.5a1 1 0 0 1 1-1Zm0 8a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4Z" />
+									</svg>
+									<div class="min-w-0 flex-1">
+										<p class="text-[11px] font-semibold leading-snug text-ink">
+											{line.serviceStatus.delayStatus}
+											{#if line.serviceStatus.delayMinute}
+												<span class="ml-1 font-normal text-muted">{line.serviceStatus.delayMinute}</span>
 											{/if}
-										</div>
-
-										{#if !walk}
-											<p class="mt-0.5 truncate text-[11px] text-muted">
-												{stationNameFor(route, li, 'from')} → {stationNameFor(route, li, 'to')}
-												{#if line.boundFor}
-													<span class="text-muted/70">・{line.boundFor} 方面</span>
-												{/if}
-											</p>
-
-											{#if line.from.platformName || line.to.platformName}
-												<div class="mt-1.5 flex flex-wrap gap-1.5">
-													{#if line.from.platformName}
-														<span class="rounded-md border border-line px-1.5 py-0.5 text-[10px] text-muted">
-															{line.from.platformName} 番線 発
-														</span>
-													{/if}
-													{#if line.to.platformName}
-														<span class="rounded-md border border-line px-1.5 py-0.5 text-[10px] text-muted">
-															{line.to.platformName} 番線 着
-														</span>
-													{/if}
-												</div>
-											{/if}
-
-											{#if line.hasServiceStatus && line.serviceStatus?.delayStatus}
-												<div class="mt-2 flex items-start gap-2 rounded-xl border border-warn/25 bg-warn/10 px-2.5 py-2">
-													<svg viewBox="0 0 24 24" class="mt-px size-3.5 shrink-0 text-warn" fill="currentColor">
-														<path d="M12 3 2.5 20h19L12 3Zm0 5.5a1 1 0 0 1 1 1v4.5a1 1 0 0 1-2 0V9.5a1 1 0 0 1 1-1Zm0 8a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4Z" />
-													</svg>
-													<div class="min-w-0">
-														<p class="text-[11px] font-semibold leading-snug text-warn">
-															{line.serviceStatus.delayStatus}
-															{#if line.serviceStatus.delayMinute}
-																<span class="ml-1 font-normal">{line.serviceStatus.delayMinute}</span>
-															{/if}
-														</p>
-														{#if line.serviceStatus.delayReason}
-															<p class="mt-0.5 text-[10px] leading-snug text-warn/80">
-																{line.serviceStatus.delayReason}
-															</p>
-														{/if}
-													</div>
-												</div>
-											{/if}
+										</p>
+										{#if line.serviceStatus.delayReason}
+											<p class="text-[10px] leading-snug text-muted">{line.serviceStatus.delayReason}</p>
 										{/if}
 									</div>
-								</li>
-							{/each}
-						</ol>
-					</article>
-				{/each}
-			</div>
-		{/if}
-	</section>
-</main>
+									<svg viewBox="0 0 24 24" class="size-4 shrink-0 text-muted/60" fill="none" stroke="currentColor" stroke-width="2">
+										<path d={chevron} stroke-linecap="round" stroke-linejoin="round" />
+									</svg>
+								</div>
+							{/if}
+						</div>
+					</li>
+				{/if}
+			{/each}
+		</ol>
+
+		<div class="mt-1 flex items-center gap-2 px-1">
+			<span class="text-[17px] font-bold">{searchedTo?.stationName}</span>
+			<span class="grid size-5 place-items-center rounded-full bg-jre text-white">
+				<svg viewBox="0 0 24 24" class="size-3" fill="none" stroke="currentColor" stroke-width="3">
+					<path d={chevron} stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
+			</span>
+			<span class="ml-auto font-mono text-[13px] text-muted">{s.arrive ?? '—'}</span>
+		</div>
+	</main>
+{/if}

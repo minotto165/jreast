@@ -2,12 +2,14 @@
 	import type { Station } from '#lib/types';
 
 	let {
-		label,
+		label = '',
 		placeholder = '駅名を入力',
+		variant = 'default',
 		value = $bindable<Station | null>(null)
 	}: {
-		label: string;
+		label?: string;
 		placeholder?: string;
+		variant?: 'default' | 'hero';
 		value: Station | null;
 	} = $props();
 
@@ -67,10 +69,18 @@
 			open = false;
 		}
 	}
+
+	const inputClass = $derived(
+		variant === 'hero'
+			? 'w-full border-b-2 border-transparent bg-transparent pb-0.5 text-center text-[26px] font-bold leading-tight tracking-tight text-jre outline-none transition-colors placeholder:font-semibold placeholder:text-muted/40 focus:border-jre/60'
+			: 'w-full rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 pr-12 text-[15px] font-semibold text-ink outline-none transition placeholder:font-normal placeholder:text-muted/60 focus:border-jre/70 focus:ring-2 focus:ring-jre/20'
+	);
 </script>
 
 <label class="relative block">
-	<span class="mb-1 block text-[10px] font-semibold tracking-[0.14em] text-muted">{label}</span>
+	{#if label}
+		<span class="mb-1 block text-[10px] font-semibold tracking-[0.14em] text-muted">{label}</span>
+	{/if}
 	<input
 		bind:value={query}
 		{placeholder}
@@ -81,17 +91,17 @@
 		}}
 		onblur={() => setTimeout(() => (open = false), 120)}
 		autocomplete="off"
-		class="w-full rounded-2xl border border-line bg-surface-2 px-4 py-3 pr-14 text-[17px] font-semibold text-ink outline-none transition placeholder:font-normal placeholder:text-muted/60 focus:border-jre/70 focus:ring-2 focus:ring-jre/25"
+		class={inputClass}
 	/>
-	{#if value}
-		<span class="absolute right-3.5 bottom-3.5 font-mono text-[10px] text-muted/70">
+	{#if value && variant === 'default'}
+		<span class="absolute right-3 bottom-2.5 font-mono text-[10px] text-muted/70">
 			{value.valStationId}
 		</span>
 	{/if}
 
 	{#if open}
 		<ul
-			class="absolute top-full z-20 mt-1.5 max-h-64 w-full overflow-auto rounded-2xl border border-line bg-surface-2 py-1 shadow-2xl shadow-black/60"
+			class="absolute top-full z-20 mt-1.5 max-h-64 w-full overflow-auto rounded-xl border border-line bg-surface-2 py-1 shadow-2xl shadow-black/60"
 		>
 			{#each items as station, i (station.valStationId + station.stationName)}
 				<li>
@@ -101,7 +111,7 @@
 							e.preventDefault();
 							choose(station);
 						}}
-						class="flex w-full items-baseline justify-between gap-3 px-4 py-2.5 text-left text-sm transition-colors {i ===
+						class="flex w-full items-baseline justify-between gap-3 px-3.5 py-2.5 text-left text-sm transition-colors {i ===
 						highlighted
 							? 'bg-jre/15 text-ink'
 							: 'text-ink hover:bg-white/5'}"

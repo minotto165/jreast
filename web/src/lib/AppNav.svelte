@@ -1,9 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 
-	type Item = { href: string; label: string; icon: 'route' | 'train' };
-
-	const items: Item[] = [
+	const items = [
 		{ href: '/', label: '経路検索', icon: 'route' },
 		{ href: '/trainlocation', label: '列車走行位置', icon: 'train' }
 	];
@@ -13,26 +11,31 @@
 </script>
 
 <nav
-	class="fixed inset-x-0 bottom-0 z-30 border-t border-white/5 bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
+	class="fixed inset-x-0 bottom-0 z-30 border-t border-white/[0.06] bg-[#0c0e10]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
 >
 	<div class="mx-auto flex max-w-2xl">
 		{#each items as item (item.href)}
 			<a
 				href={item.href}
-				class="flex flex-1 flex-col items-center gap-1 py-2.5 text-[10px] font-medium tracking-wide transition-colors {isActive(
+				class="relative flex flex-1 flex-col items-center gap-1 pb-2 pt-2.5 text-[10px] font-medium tracking-wide transition-colors {isActive(
 					item.href
 				)
 					? 'text-jre'
-					: 'text-muted hover:text-ink'}"
+					: 'text-muted'}"
 			>
+				{#if isActive(item.href)}
+					<span class="absolute inset-x-6 top-0 h-0.5 rounded-full bg-jre"></span>
+				{/if}
 				{#if item.icon === 'route'}
-					<svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="2">
-						<path d="M5 20V10M12 20V4M19 20v-7" stroke-linecap="round" />
+					<svg viewBox="0 0 24 24" class="size-[22px]" fill="currentColor" aria-hidden="true">
+						<rect x="4" y="8" width="3.2" height="12" rx="1.6" />
+						<rect x="10.4" y="4" width="3.2" height="16" rx="1.6" />
+						<rect x="16.8" y="10" width="3.2" height="10" rx="1.6" />
 					</svg>
 				{:else}
-					<svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.8">
-						<rect x="5" y="4" width="14" height="13" rx="3" />
-						<path d="M7.5 8h9M8 13h.01M16 13h.01M8.5 20l-1 1.5M15.5 20l1 1.5" stroke-linecap="round" />
+					<svg viewBox="0 0 24 24" class="size-[22px]" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+						<rect x="5" y="3.5" width="14" height="13.5" rx="3" />
+						<path d="M7.5 7.5h9M8.2 12.5h.01M15.8 12.5h.01M8 17l-1.2 2.5M16 17l1.2 2.5" stroke-linecap="round" />
 					</svg>
 				{/if}
 				{item.label}
