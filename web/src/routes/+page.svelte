@@ -112,7 +112,7 @@
 
 	const tagColor: Record<string, string> = { 早: '#2f9e6b', 楽: '#2f7fa8', 安: '#d99a2b' };
 
-	const COL_W = 122;
+	const COL_W = 96;
 	const CHART_H = 380;
 	const TOP_PAD = 30;
 
@@ -376,7 +376,7 @@
 				>
 					{#each chart.cols as col, ci (ci)}
 						{@const legs = legsOf(col.route)}
-						<div class="absolute px-1" style="left:{col.left}px; top:{col.top}px; width:118px">
+						<div class="absolute px-1" style="left:{col.left}px; top:{col.top}px; width:92px">
 							<div class="flex items-baseline justify-between px-0.5">
 								<span class="font-mono text-[13px] font-bold leading-none tabular-nums">
 									{col.s.depart}
@@ -398,7 +398,7 @@
 											style="flex:{leg.minutes} 1 0%"
 										>
 											<span
-												class="absolute inset-y-0 left-1/2 w-1.5 -translate-x-1/2 rounded-full"
+												class="absolute inset-y-0 left-1/2 w-2.5 -translate-x-1/2 rounded-full"
 												style="background:{leg.color}"
 											></span>
 											<img
