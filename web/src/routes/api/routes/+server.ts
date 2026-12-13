@@ -48,8 +48,6 @@ export const GET: RequestHandler = async ({ url }) => {
 
 	try {
 		const result = await searchRouteList(query, tMin, realtime, {
-			steps: 10,
-			twoPass: true,
 			slim: true,
 			timings: true
 		});

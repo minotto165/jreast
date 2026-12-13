@@ -55,14 +55,15 @@ export function offsetDateTime(date: string, time: string, addMin: number) {
 	return { date: ds, time: `${hh}${mi}` };
 }
 
-/** 出発基準で何分先まで引くか（1分刻み） */
-export const DEPARTURE_STEPS = 10;
+/** 出発基準で引く本数（既定） */
+export const DEPARTURE_STEPS = 5;
+
+/** 出発基準のサンプリング間隔（分） */
+export const DEPARTURE_STEP_MINUTES = 3;
 
 export type SearchOptions = {
-	/** 並列に引く出発時刻の数（1〜10）。1 なら上流1回だけ。既定 1 */
+	/** 並列に引く出発時刻の数（1〜5）。1 なら上流1回だけ。既定 5 */
 	steps?: number;
-	/** 到着基準でもう一度引いて、より早く着く便を拾う。既定 false */
-	twoPass?: boolean;
 	/** 画面が使う項目だけに間引く。既定 false */
 	slim?: boolean;
 	timings?: boolean;
@@ -83,11 +84,10 @@ export type SearchResult = {
 };
 
 /**
- * 出発基準で steps 回検索し、必要なら到着基準でもう1回引いてから1つの一覧にまとめる。
- * 既定（steps=1, twoPass=false）は上流1回の結果をそのまま整形するだけ。
- *  - steps>1: T, T+1, … を並列に引いて候補を広く取る
- *  - twoPass: 最短到着 a を求めて到着基準でもう1回引き、早く着く便を拾う
- *  - どちらの場合も、到着が同じ a' のものを routes、遅い便を others に分ける
+ * 出発基準で steps 回（3分間隔）検索し、1つの一覧にまとめる。
+ * 上流は1回の検索で「その時刻以降の代表数本」しか返さないため、
+ * T, T+3, T+6, … と時刻をずらして引くことで候補を広げる。
+ *  - 到着が同じ a' のものを routes、遅い便を others に分ける
  */
 export async function searchRouteList(
 	query: RouteQuery,
@@ -95,8 +95,7 @@ export async function searchRouteList(
 	realtime: boolean,
 	opts: SearchOptions = {}
 ): Promise<SearchResult> {
-	const steps = Math.min(Math.max(opts.steps ?? 1, 1), DEPARTURE_STEPS);
-	const twoPass = opts.twoPass ?? false;
+	const steps = Math.min(Math.max(opts.steps ?? DEPARTURE_STEPS, 1), DEPARTURE_STEPS);
 	const slim = opts.slim ?? false;
 	const tAll = performance.now();
 	const timing = { p1: 0, p2: 0 };
@@ -105,7 +104,6 @@ export async function searchRouteList(
 		tMin,
 		realtime,
 		steps,
-		twoPass,
 		timing
 	);
 	const tSearch = performance.now();
@@ -143,7 +141,6 @@ async function searchAggregate(
 	tMin: number,
 	realtime: boolean,
 	steps: number,
-	twoPass: boolean,
 	timing: { p1: number; p2: number }
 ) {
 	const tStart = performance.now();
@@ -151,7 +148,7 @@ async function searchAggregate(
 	const baseTime = query.time ?? jstNow().time;
 	const settled = await Promise.allSettled(
 		Array.from({ length: steps }, (_, i) => {
-			const t = offsetDateTime(baseDate, baseTime, i);
+			const t = offsetDateTime(baseDate, baseTime, i * DEPARTURE_STEP_MINUTES);
 			return searchRoutes({ ...query, date: t.date, time: t.time, departureOrArrival: 0 }, realtime);
 		})
 	);
@@ -165,24 +162,6 @@ async function searchAggregate(
 	}
 	const first = firsts[0];
 
-	// 到着基準の2パス目（オプション）。最短到着 a を基準にもう一度引く。
-	let second: Awaited<ReturnType<typeof searchRoutes>> | null = null;
-	if (twoPass) {
-		const aFirst = firsts
-			.flatMap((f) => f.routes)
-			.map((r) => summarize(r).arrive)
-			.filter((v): v is string => !!v);
-		if (aFirst.length) {
-			const earliest = aFirst.reduce((best, t) => (after(tMin, t) < after(tMin, best) ? t : best));
-			const t2 = performance.now();
-			second = await searchRoutes(
-				{ ...query, time: earliest.replace(':', ''), departureOrArrival: 1 },
-				realtime
-			);
-			timing.p2 = Math.round(performance.now() - t2);
-		}
-	}
-
 	// 到着基準は「a までに着く」便しか返さないので、出発基準の結果も合わせて
 	// 遅い便（バスなど）まで一覧に出す。重複は署名で落とす。
 	const seen = new Set<string>();
@@ -192,9 +171,10 @@ async function searchAggregate(
 			r.fareIc,
 			r.fare
 		]);
-	const pool = [...(second?.routes ?? []), ...firsts.flatMap((f) => f.routes)].filter((r) => {
+	const pool = firsts.flatMap((f) => f.routes).filter((r) => {
+		// T より前に出発した便は候補にしない（もう乗れない）
 		const d = summarize(r).depart;
-		if (d == null || after(tMin, d) >= 720) return false; // T より前（12時間以上前）は捨てる
+		if (d == null || after(tMin, d) >= 720) return false;
 		const key = signature(r);
 		if (seen.has(key)) return false;
 		seen.add(key);
@@ -203,7 +183,7 @@ async function searchAggregate(
 
 	const arrivals = pool.map((r) => summarize(r).arrive).filter((v): v is string => !!v);
 	if (!arrivals.length)
-		return { data: first, pool: second?.routes ?? first.routes, others: [] as Route[], arrival: null };
+		return { data: first, pool: first.routes, others: [] as Route[], arrival: null };
 
 	const arrival = arrivals.reduce((best, t) => (after(tMin, t) < after(tMin, best) ? t : best));
 	const final = pool.filter((r) => summarize(r).arrive === arrival);

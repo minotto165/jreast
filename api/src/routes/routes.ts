@@ -11,9 +11,8 @@ const clip = (v: string | null) => (v ?? '').trim().slice(0, 40);
 
 /**
  * GET /v1/routes?from=&to=...&date=yyyyMMdd&time=HHmm
- * 既定は上流1回の結果を整形して返すだけ。以下を付けると拡張される。
- *  - parallel=1  出発時刻を10通り並列に引いて候補を広げる
- *  - twoPass=1   到着基準でもう一度引いて早く着く便を拾う
+ * 出発時刻を3分間隔で5本並列に引いて候補を広げる。以下は任意。
+ *  - steps=1     並列本数を1（上流1回）に減らす
  *  - slim=1      画面が使う項目だけに間引く
  *  - realtime=1  現在位置（「到着済み」）を付与
  */
@@ -50,10 +49,9 @@ routes.get('/', async (c) => {
 
 	try {
 		const timings = c.req.query('timings') === '1';
-		const steps = c.req.query('parallel') === '1' ? 10 : 1;
-		const twoPass = c.req.query('twoPass') === '1';
+		const steps = Math.min(Math.max(Number(c.req.query('steps') ?? 5) || 5, 1), 5);
 		const slim = c.req.query('slim') === '1';
-		const result = await searchRouteList(query, tMin, realtime, { steps, twoPass, slim, timings });
+		const result = await searchRouteList(query, tMin, realtime, { steps, slim, timings });
 		if (timings && result.timings) {
 			const t = result.timings;
 			c.header('x-timing', `p1=${t.p1} p2=${t.p2} search=${t.search} attach=${t.attach} total=${t.total}`);
