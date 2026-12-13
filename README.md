@@ -1,58 +1,59 @@
 # jreast
 
-JR東日本アプリ（Android）が利用している HTTP API の仕様をまとめたリポジトリ。
+JR東日本アプリが使っている HTTP API の非公式な仕様と、そのクライアント実装。
 
-非公式・非公開 API を対象にしている。仕様は予告なく変わるし、利用条件は各自で確認すること。
+利用は自己責任で。
+
+[![技術者倫理 遵守済み](https://img.shields.io/badge/%E6%8A%80%E8%A1%93%E8%80%85%E5%80%AB%E7%90%86-%E9%81%B5%E5%AE%88%E6%B8%88%E3%81%BF-0a0a0a?style=for-the-badge&labelColor=ffffff)](https://技術者倫理.com)
 
 ## 構成
 
 ```
-spec/
-  openapi.yaml        エンドポイント仕様（OpenAPI 3.1）
-  samples/            実際のレスポンス例
-tools/
-  probe.sh            curl で叩いて確認するためのスクリプト
-web/                  確認用ビューア（SvelteKit + Tailwind）
+spec/            OpenAPI 3.1 と実レスポンス例
+tools/probe.sh   curl で叩くためのスクリプト
+packages/core/   型・JRクライアント・検索の集約
+api/             集約 API サーバ（Hono / Bun）
+web/             ビューア（SvelteKit）
 ```
 
-## 使い方
+## 動かす
 
 ```sh
-# spec の一覧
+bun install
+bun run dev:api   # http://localhost:8787
+bun run dev:web   # http://localhost:5174
+```
+
+```sh
 tools/probe.sh list
-
-# 駅名から駅IDを引く
 tools/probe.sh station-suggest 東京
-
-# 現在地から最寄り駅
 tools/probe.sh nearest 35.681236 139.767125
 ```
 
-ビューア:
+## API
 
-```sh
-cd web
-bun install
-bun run dev
-```
+| エンドポイント | 内容 |
+|---|---|
+| `GET /v1/routes?from=&to=&date=yyyyMMdd&time=HHmm` | 経路検索。既定は上流1回の結果を整形して返す |
+| `GET /v1/suggest?keyword=` | 駅・バス停・POI の候補 |
+| `GET /v1/trip?tripCode=&engineVersion=&fromCode=&toCode=` | 列車の走行位置 |
+| `GET /v1/proxy?url=` | デバッグ用プロキシ（許可ホストのみ） |
 
-`com/api` はブラウザから直接叩けない（CORS ヘッダなし）ので、ビューアはサーバルート経由でプロキシする。
-必須ヘッダもサーバ側で付与している（`web/src/lib/server/jreast.ts`）。
+`/v1/routes` は既定ではプロキシに近い動きで、これらを付けたときだけ拡張される。
 
-### 画面
+| パラメータ | 内容 |
+|---|---|
+| `parallel=1` | 出発時刻を10通り並列に引いて候補を広げる |
+| `twoPass=1` | 到着基準でもう一度引いて、より早く着く便を拾う |
+| `slim=1` | 画面が使う項目だけに間引く（1経路 9.6KB → 3〜4.5KB） |
+| `realtime=1` | 列車の現在位置を付与（「到着済み」表示用） |
+| `timings=1` | `x-timing` ヘッダに内訳（p1 / p2 / search / attach） |
 
-- `/` — 乗り換え案内。駅名の候補から選んで検索し、経路・運賃・区間を表示する
-- `/trainlocation` — 走行位置。駅を選び、路線を選ぶと駅間ごとの列車を縦の路線図で表示する
-- `/api/suggest?keyword=` — 駅名候補
-- `/api/routes?from=&to=&date=yyyyMMdd&time=HHmm` — 経路検索（`/com/api/mix/routes` のプロキシ）
-- `/api/trainlocation/lines?stationId=` — 走行位置の対象路線（`/com/api/trainlocation/lines` のプロキシ）
-- `/api/trainlocation/train?screenCode=` — 走行位置本体（`blob/staging/trainLocation/...` を取得して正規化）
-- `/api/raw?url=` — 任意の URL をそのまま返すデバッグ用
+ブラウザから `com/api` は直接叩けない（CORS なし）ので、web は `/api/*` のサーバルート経由でプロキシしている。
 
 ## 必須ヘッダ
 
-`/com/api/*` と `/blob/production/*` は次の 4 ヘッダが無いと **404** を返す。
-アプリの OkHttp Interceptor が全リクエストに付けている（3.9.6 `nz5`/`mz5`、3.9.12 `sz6`）。
+`/com/api/*` と `/blob/production/*` はこの4つが無いと 404 を返す。アプリの OkHttp Interceptor が全リクエストに付けている。
 
 ```
 Platform: android
@@ -61,33 +62,11 @@ Client-Version: 1045          # versionCode: 3.9.6=1036, 3.9.12=1045
 X-Yamachan-Version: 19        # 3.9.6=18, 3.9.12=19
 ```
 
-`tools/probe.sh` は最初から付与している。別のバージョンを試すときは環境変数で:
-
 ```sh
 CLIENT_VERSION=1036 YAMACHAN_VERSION=18 tools/probe.sh routes 22828 22741
 ```
 
 ## メモ
 
-- 駅IDは `valStationId`（東京 = 22828、新宿 = 22741）。
-- 走行位置の実データは `blob/staging/trainLocation/` にある。`jrelines/version/version.json` が
-  `transaction.current.url`（例 `jrelines/transaction/2.0.0/`）を返すので、
-  `trainLocation/{transactionUrl}train_{screenCode}.json` を組み立てる。
-  `screenCode` は `/com/api/trainlocation/lines` の値で、**jrId ではない**。
-  山手線（`68`）だけは `yamanote/version/version.json` を使う。
-- 走行位置系は配信元が3系統に分かれている。`spec/openapi.yaml` の該当箇所を参照。
-- クエリの正確な形式・必須ヘッダ・実サーバでの挙動は `notes/api-investigation.md` にまとめてある。
-
-## 現状（2026-12）
-
-| エンドポイント | 状態 |
-|---|---|
-| `/com/api/mix/realtimeTargetLines` | 200（実データ取得可） |
-| `/com/api/stationsearch/searchStations` | 200 |
-| `/com/api/stationinfo/suggestion` | 200 |
-| `/com/api/mix/routes` 系 | 200（4 ヘッダ付き） |
-| `/com/api/itsmo/suggestions` | 200（バス停は `type=routePoints,normalBus,expressBus`） |
-| `/com/api/trainlocation/lines` | 200（`valStationId` 必須） |
-| `/blob/staging/trainLocation/*` | 200（走行位置の実データ。production 側の `trainLocation/` は 404） |
-| `/api/getresource`（Front Door） | 403（WAF でブロック） |
-
+- 駅IDは `valStationId`（東京 = 22828、新宿 = 22741）
+- 走行位置の `screenCode` は `/com/api/trainlocation/lines` が返す値で、`jrId` ではない。山手線（`68`）だけは別系統の version.json を使う
