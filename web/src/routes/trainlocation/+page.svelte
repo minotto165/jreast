@@ -15,8 +15,8 @@
 	let loading = $state(false);
 	let error = $state<string | null>(null);
 
-	const colorOf = (line: TrainLocationLine | null) =>
-		line?.lineColor ? `#${line.lineColor}` : '#8b939b';
+	let abort: AbortController | undefined;
+	let token = 0;
 
 	function fmtUpdated(raw: string | null) {
 		if (!raw) return null;
@@ -45,41 +45,53 @@
 		linesError = null;
 		lines = [];
 		loadedStation = null;
+		const my = ++token;
 		try {
 			const res = await fetch(
-				`/api/trainlocation/lines?stationId=${encodeURIComponent(station.valStationId)}`
+				`/api/trainlocation/lines?stationId=${encodeURIComponent(station.valStationId)}`,
+				{ signal: AbortSignal.timeout(20_000) }
 			);
-			const data = await res.json();
+			const data = await res.json().catch(() => ({}));
 			if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+			if (my !== token) return;
 			lines = data.lines ?? [];
 			loadedStation = station.stationName;
 		} catch (err) {
-			linesError = String(err);
+			if (my === token) linesError = String(err);
 		} finally {
-			linesLoading = false;
+			if (my === token) linesLoading = false;
 		}
 	}
 
 	async function fetchTrain(line: TrainLocationLine) {
+		abort?.abort();
+		abort = new AbortController();
+		const my = ++token;
 		loading = true;
 		error = null;
 		try {
 			const res = await fetch(
-				`/api/trainlocation/train?screenCode=${encodeURIComponent(line.screenCode)}`
+				`/api/trainlocation/train?screenCode=${encodeURIComponent(line.screenCode)}`,
+				{
+					signal: AbortSignal.any([abort.signal, AbortSignal.timeout(25_000)])
+				}
 			);
-			const data = await res.json();
+			const data = await res.json().catch(() => ({}));
 			if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+			if (my !== token) return;
 			view = data as TrainLocationView;
 		} catch (err) {
-			error = line.siteUrl
-				? `この路線の走行位置はアプリ外のサイトで提供されています（${line.siteUrl}）`
-				: String(err);
+			if (err instanceof DOMException && err.name === 'AbortError') return;
+			if (my !== token) return;
+			error = err instanceof Error ? err.message : String(err);
 		} finally {
-			loading = false;
+			if (my === token) loading = false;
 		}
 	}
 
 	async function openLine(line: TrainLocationLine) {
+		// openType 1 だけがアプリ内データを持つ
+		if (line.openType !== 1) return;
 		selectedLine = line;
 		view = null;
 		error = null;
@@ -88,6 +100,7 @@
 	}
 
 	function closeDiagram() {
+		abort?.abort();
 		mode = 'lines';
 		selectedLine = null;
 		view = null;
@@ -151,6 +164,12 @@
 			<p class="mt-3 rounded-xl bg-danger/10 px-3 py-2 text-[12px] text-danger">{linesError}</p>
 		{/if}
 
+		{#if !linesLoading && !linesError && loadedStation && !lines.length}
+			<p class="mt-6 rounded-xl bg-surface px-4 py-4 text-center text-[12px] text-muted">
+				{loadedStation} で走行位置に対応する路線が見つかりませんでした。
+			</p>
+		{/if}
+
 		{#if lines.length}
 			<div class="mt-4 flex items-baseline justify-between px-1">
 				<h2 class="text-[11px] font-semibold text-muted">{loadedStation} の路線</h2>
@@ -158,9 +177,16 @@
 			</div>
 			<div class="mt-2 flex flex-col gap-2 pb-4">
 				{#each lines as line (line.screenCode)}
-					<button
-						type="button"
-						onclick={() => openLine(line)}
+					<a
+						href={line.openType === 1 ? '#' : (line.siteUrl ?? '#')}
+						target={line.openType === 1 ? undefined : '_blank'}
+						rel="noopener noreferrer"
+						onclick={(e) => {
+							if (line.openType === 1) {
+								e.preventDefault();
+								openLine(line);
+							}
+						}}
 						class="flex items-center gap-3 rounded-xl bg-surface px-3 py-3 text-left transition active:scale-[0.99]"
 					>
 						<img
@@ -174,13 +200,13 @@
 								<span class="mt-0.5 block truncate text-[10px] text-muted">{line.section}</span>
 							{/if}
 						</span>
-						{#if line.openType !== '1'}
-							<span class="rounded border border-line px-1 py-px text-[8px] text-muted">外部</span>
+						{#if line.openType !== 1}
+							<span class="rounded border border-line px-1 py-px text-[9px] text-muted">外部</span>
 						{/if}
 						<svg viewBox="0 0 24 24" class="size-4 shrink-0 text-muted/60" fill="none" stroke="currentColor" stroke-width="2">
 							<path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
 						</svg>
-					</button>
+					</a>
 				{/each}
 			</div>
 		{/if}
@@ -214,13 +240,13 @@
 			<div class="mt-2 flex items-center gap-2 px-1">
 				<span class="size-2 rounded-full" style="background:{view.lineColor}"></span>
 				<span class="text-[12px] font-semibold">{view.lineName}</span>
-				<span class="ml-auto text-[9px] text-muted/70">
+				<span class="ml-auto text-[10px] text-muted">
 					{#if view.dateTime}更新 {fmtUpdated(view.dateTime)} · {/if}{view.trains.length} 本
 				</span>
 			</div>
 
 			{#if view.direction.header}
-				<p class="mt-2 px-1 text-[9px] text-muted/60">{view.direction.header} 方面</p>
+				<p class="mt-2 px-1 text-[10px] text-muted">{view.direction.header} 方面</p>
 			{/if}
 
 			<div class="relative mx-auto mt-2 w-full max-w-md">
@@ -240,13 +266,13 @@
 								></span>
 							</span>
 							<span
-								class="py-3 text-[15px] font-semibold {ti < firstTrainTile ? 'text-[#6f767d]' : 'text-ink'}"
+								class="py-3 text-[15px] font-semibold {ti < firstTrainTile ? 'text-muted/60' : 'text-ink'}"
 							>
 								{tile.stationName}
 							</span>
 						</div>
 
-						{#each trains as t (t.side + t.trainNo)}
+						{#each trains as t (`${tile.tileId}-${t.side}-${t.trainNo}`)}
 							<div class="relative grid grid-cols-[56px_1fr] items-center">
 								<span class="flex justify-center py-1">
 									<span class="relative grid place-items-center">
@@ -275,7 +301,7 @@
 							</div>
 						{/each}
 					{:else}
-						{#each trains as t (t.side + t.trainNo)}
+						{#each trains as t (`${tile.tileId}-${t.side}-${t.trainNo}`)}
 							<div class="relative grid grid-cols-[56px_1fr] items-center">
 								<span class="flex justify-center py-1">
 									<span class="relative grid place-items-center">
@@ -307,8 +333,14 @@
 				{/each}
 			</div>
 
+			{#if view.unplaced > 0}
+				<p class="mt-2 px-1 text-[10px] text-muted">
+					位置を特定できない列車が {view.unplaced} 本あります。
+				</p>
+			{/if}
+
 			{#if view.direction.footer}
-				<p class="mt-2 px-1 text-[9px] text-muted/60">{view.direction.footer} 方面</p>
+				<p class="mt-2 px-1 text-[10px] text-muted">{view.direction.footer} 方面</p>
 			{/if}
 		{/if}
 	</main>

@@ -17,6 +17,7 @@
 		{#each items as item (item.href)}
 			<a
 				href={item.href}
+				aria-current={isActive(item.href) ? 'page' : undefined}
 				class="relative flex flex-1 flex-col items-center gap-1 pb-2 pt-2.5 text-[10px] font-medium tracking-wide transition-colors {isActive(
 					item.href
 				)
