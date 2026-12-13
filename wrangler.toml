@@ -1,0 +1,3 @@
+name = "jreast-api"
+main = "api/src/worker.ts"
+compatibility_date = "2026-12-01"
