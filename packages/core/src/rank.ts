@@ -34,6 +34,11 @@ export function kindOf(line: Line): Kind {
 	return 'local';
 }
 
+/** その路線の乗車1分あたりの不快度重み。 */
+export function discomfortWeight(line: Line): number {
+	return WEIGHT[kindOf(line)];
+}
+
 export const kindLabel: Record<Kind, string> = {
 	local: '各停',
 	semi: '準急',
