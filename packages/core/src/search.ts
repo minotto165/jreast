@@ -584,20 +584,21 @@ async function stitchExtra(
 	const extra: Route[] = [];
 	const ridesOf = (r: Route) => r.lines.filter((l) => !isWalkLine(l)).length;
 
-	for (const cand of ranked) {
-		if (cand.lower != null && cand.lower >= threshold) continue;
-		const x = cand.x;
-
-		let prefixRes: Awaited<ReturnType<typeof searchRoutes>>;
-		try {
-			prefixRes = await searchRoutes(
-				{ ...query, to: x.code, toName: x.name, date: baseDate, time: baseTime, departureOrArrival: 0 },
-				realtime
-			);
-		} catch {
-			continue;
-		}
-		seedFareCache(fareTable, prefixRes.routes);
+	type SuffixPlan = {
+		tails: Route[];
+		time: string | null;
+		promise: Promise<Awaited<ReturnType<typeof searchRoutes>> | null> | null;
+	};
+	type PrefixOutcome = {
+		cand: (typeof ranked)[number];
+		prefixRes: Awaited<ReturnType<typeof searchRoutes>> | null;
+		plan: SuffixPlan | null;
+	};
+	const buildArrivals = (
+		prefixRes: Awaited<ReturnType<typeof searchRoutes>>,
+		cand: PrefixOutcome['cand'],
+		limit: number
+	) => {
 		const byArrival = new Map<string, Route>();
 		for (const r of prefixRes.routes) {
 			const arr = summarize(r).arrive;
@@ -605,35 +606,88 @@ async function stitchExtra(
 			const prev = byArrival.get(arr);
 			if (!prev || ridesOf(r) < ridesOf(prev)) byArrival.set(arr, r);
 		}
-
-		// 3. prefix の不快度 + 乗換 + suffix 下限が上流最小以上なら suffix 検索しない
-		const arrivals = [...byArrival.entries()]
+		return [...byArrival.entries()]
 			.map(([arr, prefix]) => ({ arr, prefix, d: discomfort(prefix) }))
-			.filter((p) => p.d + STITCH_TRANSFER_LB + cand.suffixLower < threshold)
+			.filter((p) => p.d + STITCH_TRANSFER_LB + cand.suffixLower < limit)
 			.sort((a, b) => after(tMin, a.arr) - after(tMin, b.arr))
 			.slice(0, STITCH_MAX_ARRIVALS);
+	};
+
+	// prefix 検索は全候補並列。上流呼び出しは互いに独立なので、
+	// 候補ごとの逐次 await をまとめて待ち時間を支配的に削減する。
+	// suffix も各 prefix が返った瞬間に（候補の初回 threshold で）並列発火する。
+	// 後段の threshold 更新で最早到着が変わった場合のみ、その時刻で取り直す。
+	const prefixThreshold = threshold;
+	const prefixOutcomes: PrefixOutcome[] = await Promise.all(
+		ranked.map(async (cand): Promise<PrefixOutcome> => {
+			const x = cand.x;
+			try {
+				const prefixRes = await searchRoutes(
+					{ ...query, to: x.code, toName: x.name, date: baseDate, time: baseTime, departureOrArrival: 0 },
+					realtime
+				);
+				const tails = suffixTailsFromPool(pool, x);
+				let plan: SuffixPlan = { tails, time: null, promise: null };
+				if (!tails.length) {
+					const arrivals = buildArrivals(prefixRes, cand, prefixThreshold);
+					if (arrivals.length) {
+						const time = arrivals[0].arr.replace(':', '');
+						const promise = searchRoutes(
+							{
+								...query,
+								from: x.code,
+								fromName: x.name,
+								date: baseDate,
+								time,
+								departureOrArrival: 0
+							},
+							realtime
+						).catch(() => null);
+						plan = { tails, time, promise };
+					}
+				}
+				return { cand, prefixRes, plan };
+			} catch {
+				return { cand, prefixRes: null, plan: null };
+			}
+		})
+	);
+
+	for (const { cand, prefixRes, plan } of prefixOutcomes) {
+		if (cand.lower != null && cand.lower >= threshold) continue;
+		if (!prefixRes) continue;
+		const x = cand.x;
+		seedFareCache(fareTable, prefixRes.routes);
+		const arrivals = buildArrivals(prefixRes, cand, threshold);
 		if (!arrivals.length) continue;
 
 		// 4. suffix 検索は候補駅ごとに最早到着で1回だけ。プール末尾で代替できれば0回。
-		let suffixPool = suffixTailsFromPool(pool, x);
+		let suffixPool = plan?.tails ?? [];
 		if (!suffixPool.length) {
-			try {
-				const res = await searchRoutes(
-					{
-						...query,
-						from: x.code,
-						fromName: x.name,
-						date: baseDate,
-						time: arrivals[0].arr.replace(':', ''),
-						departureOrArrival: 0
-					},
-					realtime
-				);
-				seedFareCache(fareTable, res.routes);
-				suffixPool = res.routes;
-			} catch {
-				continue;
+			const wantTime = arrivals[0].arr.replace(':', '');
+			let res: Awaited<ReturnType<typeof searchRoutes>> | null = null;
+			if (plan && plan.time === wantTime && plan.promise) {
+				res = await plan.promise;
+			} else {
+				try {
+					res = await searchRoutes(
+						{
+							...query,
+							from: x.code,
+							fromName: x.name,
+							date: baseDate,
+							time: wantTime,
+							departureOrArrival: 0
+						},
+						realtime
+					);
+				} catch {
+					continue;
+				}
 			}
+			if (!res) continue;
+			seedFareCache(fareTable, res.routes);
+			suffixPool = res.routes;
 		}
 		if (!suffixPool.length) continue;
 		const suffixInfo = suffixPool
