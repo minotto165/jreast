@@ -34,7 +34,7 @@ tools/probe.sh nearest 35.681236 139.767125
 
 | エンドポイント | 内容 |
 |---|---|
-| `GET /v1/routes?from=&to=&date=yyyyMMdd&time=HHmm` | 経路検索。既定は上流1回の結果を整形して返す |
+| `GET /v1/routes?from=&to=&date=yyyyMMdd&time=HHmm` | 経路検索。複数時刻の並列検索＋分割探索で候補を広げて返す |
 | `GET /v1/suggest?keyword=` | 駅・バス停・POI の候補 |
 | `GET /v1/trip?tripCode=&engineVersion=&fromCode=&toCode=` | 列車の走行位置 |
 | `GET /v1/proxy?url=` | デバッグ用プロキシ（許可ホストのみ） |
@@ -43,8 +43,7 @@ tools/probe.sh nearest 35.681236 139.767125
 
 | パラメータ | 内容 |
 |---|---|
-| `parallel=1` | 出発時刻を10通り並列に引いて候補を広げる |
-| `twoPass=1` | 到着基準でもう一度引いて、より早く着く便を拾う |
+| `steps=1..10` | 並列に引く出発時刻の本数（既定6）。1なら上流1回、10なら1分刻み10本 |
 | `slim=1` | 画面が使う項目だけに間引く（1経路 9.6KB → 3〜4.5KB） |
 | `realtime=1` | 列車の現在位置を付与（「到着済み」表示用） |
 | `timings=1` | `x-timing` ヘッダに内訳（p1 / p2 / search / attach） |

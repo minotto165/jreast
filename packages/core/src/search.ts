@@ -57,13 +57,17 @@ export function offsetDateTime(date: string, time: string, addMin: number) {
 }
 
 /** 出発基準で引く本数（既定） */
-export const DEPARTURE_STEPS = 10;
+export const DEPARTURE_STEPS = 6;
 
-/** 出発基準のサンプリング間隔（分） */
-export const DEPARTURE_STEP_MINUTES = 1;
+/**
+ * 出発基準のサンプリング時刻（分）。先頭から steps 本を使う。
+ * 既定6本=0,2,4,6,8,9分。1分刻み10本とほぼ同等の結果を保ちつつ並列数を抑える。
+ * 10本にすると従来どおり0〜9分の全時刻になる。
+ */
+export const DEPARTURE_OFFSETS = [0, 2, 4, 6, 8, 9, 1, 3, 5, 7] as const;
 
 export type SearchOptions = {
-	/** 並列に引く出発時刻の数（1〜10）。1 なら上流1回だけ。既定 10 */
+	/** 並列に引く出発時刻の数（1〜10）。1 なら上流1回だけ。既定 6 */
 	steps?: number;
 	/** 画面が使う項目だけに間引く。既定 false */
 	slim?: boolean;
@@ -85,9 +89,9 @@ export type SearchResult = {
 };
 
 /**
- * 出発基準で steps 回（1分間隔）検索し、1つの一覧にまとめる。
+ * 出発基準で steps 回（DEPARTURE_OFFSETS の時刻）検索し、1つの一覧にまとめる。
  * 上流は1回の検索で「その時刻以降の代表数本」しか返さないため、
- * T, T+1, T+2, … と時刻をずらして引くことで候補を広げる。
+ * T+0, T+2, T+4, … と時刻をずらして引くことで候補を広げる。
  *  - 到着が同じ a' のものを routes、遅い便を others に分ける
  */
 export async function searchRouteList(
@@ -788,7 +792,7 @@ async function searchAggregate(
 	const baseTime = query.time ?? jstNow().time;
 	const settled = await Promise.allSettled(
 		Array.from({ length: steps }, (_, i) => {
-			const t = offsetDateTime(baseDate, baseTime, i * DEPARTURE_STEP_MINUTES);
+			const t = offsetDateTime(baseDate, baseTime, DEPARTURE_OFFSETS[i] ?? i);
 			return searchRoutes({ ...query, date: t.date, time: t.time, departureOrArrival: 0 }, realtime);
 		})
 	);
