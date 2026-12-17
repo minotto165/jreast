@@ -68,6 +68,14 @@ export const DEPARTURE_OFFSETS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 export type SearchOptions = {
 	/** 並列に引く出発時刻の数（1〜10）。1 なら上流1回だけ。既定 10 */
 	steps?: number;
+	/** 実験用: steps の代わりに使うオフセット（分）配列。最大10本 */
+	offsets?: number[];
+	/**
+	 * 実験用: true（既定）は先頭4本と残りの2ウェーブで検索し、
+	 * 第1ウェーブの応答に出た出発時刻のオフセットを第2ウェーブで省く。
+	 * false にすると従来どおり offsets を全部1ウェーブで並列に引く。
+	 */
+	adaptive?: boolean;
 	/** 画面が使う項目だけに間引く。既定 false */
 	slim?: boolean;
 	timings?: boolean;
@@ -99,7 +107,8 @@ export async function searchRouteList(
 	realtime: boolean,
 	opts: SearchOptions = {}
 ): Promise<SearchResult> {
-	const steps = Math.min(Math.max(opts.steps ?? DEPARTURE_STEPS, 1), DEPARTURE_STEPS);
+	const steps = Math.min(Math.max(opts.offsets?.length ?? opts.steps ?? DEPARTURE_STEPS, 1), DEPARTURE_STEPS);
+	const offsets = opts.offsets ? opts.offsets.slice(0, steps) : DEPARTURE_OFFSETS.slice(0, steps);
 	const slim = opts.slim ?? false;
 	const tAll = performance.now();
 	const timing = { p1: 0, p2: 0 };
@@ -107,8 +116,9 @@ export async function searchRouteList(
 		query,
 		tMin,
 		realtime,
-		steps,
-		timing
+		offsets,
+		timing,
+		opts.adaptive ?? true
 	);
 	const tSearch = performance.now();
 
@@ -783,25 +793,56 @@ async function searchAggregate(
 	query: RouteQuery,
 	tMin: number,
 	realtime: boolean,
-	steps: number,
-	timing: { p1: number; p2: number }
+	offsets: readonly number[],
+	timing: { p1: number; p2: number },
+	adaptive: boolean
 ) {
 	const tStart = performance.now();
 	const baseDate = query.date ?? jstNow().date;
 	const baseTime = query.time ?? jstNow().time;
-	const settled = await Promise.allSettled(
-		Array.from({ length: steps }, (_, i) => {
-			const t = offsetDateTime(baseDate, baseTime, DEPARTURE_OFFSETS[i] ?? i);
-			return searchRoutes({ ...query, date: t.date, time: t.time, departureOrArrival: 0 }, realtime);
-		})
-	);
-	timing.p1 = Math.round(performance.now() - tStart);
-	const firsts = settled
-		.filter((r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof searchRoutes>>> => r.status === 'fulfilled')
-		.map((r) => r.value);
-	if (!firsts.length) {
-		const err = settled.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
-		throw err?.reason ?? new Error('no result');
+	const queryAt = (off: number) => {
+		const t = offsetDateTime(baseDate, baseTime, off);
+		return searchRoutes({ ...query, date: t.date, time: t.time, departureOrArrival: 0 }, realtime);
+	};
+
+	const firsts: Awaited<ReturnType<typeof searchRoutes>>[] = [];
+	if (!adaptive) {
+		const settled = await Promise.allSettled(offsets.map((off) => queryAt(off)));
+		timing.p1 = Math.round(performance.now() - tStart);
+		for (const r of settled) if (r.status === 'fulfilled') firsts.push(r.value);
+		if (!firsts.length) {
+			const err = settled.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
+			throw err?.reason ?? new Error('no result');
+		}
+	} else {
+		// 上流の同時接続上限(6)を考慮し、先頭4本と残り6本の2ウェーブに分ける。
+		// 第1ウェーブの応答に出てきた出発時刻のオフセットは、第2ウェーブでは検索しない。
+		// 第2ウェーブ同士は並列なので、第2ウェーブの結果からは省略判定しない。
+		const split = Math.min(4, offsets.length);
+		const wave1 = offsets.slice(0, split);
+		const wave2All = offsets.slice(split);
+		let lastError: unknown;
+		const runWave = async (offs: readonly number[]) => {
+			const settled = await Promise.allSettled(offs.map((off) => queryAt(off)));
+			for (const r of settled) {
+				if (r.status === 'fulfilled') firsts.push(r.value);
+				else lastError ??= r.reason;
+			}
+		};
+		await runWave(wave1);
+		const seen = new Set<number>();
+		for (const res of firsts) {
+			for (const r of res.routes ?? []) {
+				const d = summarize(r).depart;
+				if (!d) continue;
+				const depOff = after(tMin, d);
+				if (Number.isInteger(depOff) && depOff > 0) seen.add(depOff);
+			}
+		}
+		const wave2 = wave2All.filter((off) => !seen.has(off));
+		await runWave(wave2);
+		timing.p1 = Math.round(performance.now() - tStart);
+		if (!firsts.length) throw lastError ?? new Error('no result');
 	}
 	const first = firsts[0];
 
