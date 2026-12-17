@@ -10,7 +10,7 @@ import {
 import { summarize } from './route';
 import { discomfort, discomfortWeight } from './rank';
 import { slimRoute } from './slim';
-import type { Line, Point, Route, RoutesResponse } from './types';
+import type { Route, RoutesResponse } from './types';
 
 export const POINT_TYPES: PointType[] = ['station', 'busStop', 'poi', 'address'];
 
@@ -174,15 +174,14 @@ export async function searchRouteListWithFirsts(
 async function packageResult(
 	query: RouteQuery,
 	realtime: boolean,
-	agg: { data: RoutesResponse; pool: Route[]; others: Route[]; arrival: string | null },
+	agg: { data: RoutesResponse; routes: Route[]; others: Route[]; arrival: string | null },
 	timing: { p1: number; p2: number },
 	tAll: number,
 	opts: SearchOptions
 ): Promise<SearchResult> {
 	const tSearch = performance.now();
 	const slim = opts.slim ?? false;
-	const { data, pool, others, arrival } = agg;
-	const routes = pool;
+	const { data, routes, others, arrival } = agg;
 	// 列車の現在位置（「○○に到着済み」チップ用）。取れなくても検索自体は返す。
 	if (realtime) {
 		await attachTripPositions([...routes, ...others], data.engineVersion).catch(() => {});
@@ -266,10 +265,10 @@ function mergeExpressStops(lineKey: string, observed: StitchStation[]): StitchSt
 	return cached;
 }
 
-function stitchCandidates(pool: Route[], query: RouteQuery, maxStations: number): StitchStation[] {
+function stitchCandidates(upstreamRoutes: Route[], query: RouteQuery, maxStations: number): StitchStation[] {
 	// 上流がすでに乗換駅として出している駅は、分割しても改善しないので候補から外す
 	const transfer = new Set<string>();
-	for (const r of pool) {
+	for (const r of upstreamRoutes) {
 		const rides = r.lines.filter((l) => !isWalkLine(l));
 		for (let i = 0; i + 1 < rides.length; i++) {
 			const to = rides[i].to;
@@ -291,7 +290,7 @@ function stitchCandidates(pool: Route[], query: RouteQuery, maxStations: number)
 	};
 	// 候補は優等列車（急行・快速など）の停車駅を走行順に並べる。
 	// 接続駅（乗換駅）を別途探す必要はない（優等停車駅がほぼ乗換駅を網羅する）。
-	for (const r of pool) {
+	for (const r of upstreamRoutes) {
 		for (const l of r.lines) {
 			if (!isExpressLine(l.name)) continue;
 			const observed = (l.viaList ?? []).map((v) => ({ code: v.code, name: v.name }));
@@ -322,15 +321,6 @@ const pointKeyOf = (p: { code?: string | null; name?: string | null } | null | u
 
 const stationKeyOf = (s: StitchStation) => (s.code ? `c:${s.code}` : `n:${s.name}`);
 
-const pointMatchesStation = (
-	p: { code?: string | null; name?: string | null } | null | undefined,
-	x: StitchStation
-) => {
-	if (!p) return false;
-	if (p.code && x.code) return p.code === x.code;
-	return p.name === x.name;
-};
-
 const minutesOfClock = (t: string | null | undefined) => {
 	if (!t) return null;
 	const m = /^(\d{1,2}):(\d{2})$/.exec(t);
@@ -342,7 +332,7 @@ const pointClock = (p: TimetableLike | null | undefined, which: 'departure' | 'a
 	minutesOfClock(p?.viaTimetable?.[which]?.date);
 
 /**
- * 直通プールの路線（viaList の停車駅時刻を含む）から、待ち・乗換を無視した
+ * 上流検索で取得した経路の路線（viaList の停車駅時刻を含む）から、待ち・乗換を無視した
  * 不快度の緩和グラフを作る。辺コストは区間乗車時間 × その路線の実 weight（下限）。
  */
 function buildRelaxedGraph(routes: Route[]) {
@@ -420,168 +410,6 @@ function shortestCosts(graph: RelaxedGraph, source: string): Map<string, number>
 		}
 	}
 	return dist;
-}
-
-function routeFromLines(lines: Line[]): Route | null {
-	const rides = lines.filter((l) => !isWalkLine(l));
-	if (!rides.length) return null;
-	return {
-		accuracy: null,
-		fare: null,
-		fareIc: null,
-		transferCount: String(Math.max(rides.length - 1, 0)),
-		distance: null,
-		lines
-	};
-}
-
-
-type RawViaPoint = {
-	code?: string | null;
-	name?: string | null;
-	viaTimetable?: Point['viaTimetable'] | null;
-};
-
-type LineSeqStation = {
-	key: string;
-	code: string;
-	name: string;
-	point: Point | null;
-	via: RawViaPoint | null;
-};
-
-const clockToAccuracy = (clock: string | null | undefined) => {
-	if (!clock) return null;
-	const m = /^(\d{1,2}):(\d{2})$/.exec(clock);
-	if (!m) return null;
-	return { hour: m[1].padStart(2, '0'), min: m[2] };
-};
-
-const pointFromVia = (template: Point, via: RawViaPoint): Point => {
-	const timetable = via.viaTimetable ?? null;
-	const clock = timetable?.departure?.date ?? timetable?.arrival?.date ?? null;
-	return {
-		code: String(via.code ?? template.code ?? ''),
-		name: String(via.name ?? template.name ?? ''),
-		accuracy: clockToAccuracy(clock),
-		platform: null,
-		platformName: null,
-		realtimeStatus: null,
-		delayMinutes: null,
-		jrStationId: null,
-		hasStationInfo: false,
-		viaTimetable: timetable
-	};
-};
-
-/** 路線の駅並び（from・viaList・to）。viaList は時刻付きの生データを保持する。 */
-const lineSequence = (l: Line): LineSeqStation[] => {
-	const seq: LineSeqStation[] = [];
-	const fromKey = pointKeyOf(l.from);
-	const toKey = pointKeyOf(l.to);
-	const push = (
-		v: { code?: string | null; name?: string | null },
-		point: Point | null,
-		via: RawViaPoint | null
-	) => {
-		const key = pointKeyOf(v);
-		if (!key) return;
-		if (seq.length && seq[seq.length - 1].key === key) return;
-		seq.push({ key, code: String(v.code ?? ''), name: String(v.name ?? ''), point, via });
-	};
-	if (fromKey) push(l.from, l.from, null);
-	const vias = (l.viaList ?? []) as unknown as RawViaPoint[];
-	for (const v of vias) {
-		const key = pointKeyOf(v);
-		if (!key || key === fromKey || key === toKey) continue;
-		push(v, null, v);
-	}
-	if (toKey) push(l.to, l.to, null);
-	return seq;
-};
-
-const pointOfSequenceStation = (l: Line, station: LineSeqStation, asFrom: boolean): Point => {
-	if (station.point) return station.point;
-	const p = pointFromVia(l.from, station.via ?? { code: station.code, name: station.name });
-	p.accuracy = asFrom
-		? clockToAccuracy(p.viaTimetable?.departure?.date ?? p.viaTimetable?.arrival?.date)
-		: clockToAccuracy(p.viaTimetable?.arrival?.date ?? p.viaTimetable?.departure?.date);
-	return p;
-};
-
-/** 路線を viaList の途中駅で切り出す。 */
-const sliceLine = (l: Line, seq: LineSeqStation[], start: number, end: number): Line => {
-	if (start === 0 && end === seq.length - 1) return l;
-	const fromPoint = pointOfSequenceStation(l, seq[start], true);
-	const toPoint = pointOfSequenceStation(l, seq[end], false);
-	const viaList = seq.slice(start + 1, end).map((s) => s.via ?? { code: s.code, name: s.name });
-	const dep = minutesOfClock(fromPoint.viaTimetable?.departure?.date ?? fromPoint.viaTimetable?.arrival?.date);
-	const arr = minutesOfClock(toPoint.viaTimetable?.arrival?.date ?? toPoint.viaTimetable?.departure?.date);
-	let timeOnBoard = l.timeOnBoard;
-	if (dep != null && arr != null) {
-		let d = arr - dep;
-		if (d < 0) d += 1440;
-		if (d >= 0 && d < 1440) timeOnBoard = String(Math.round(d));
-	}
-	return {
-		...l,
-		from: fromPoint,
-		to: toPoint,
-		viaList: viaList as unknown as Line['viaList'],
-		timeOnBoard,
-		price: null,
-		distance: null
-	};
-};
-
-const segmentSignature = (r: Route) =>
-	JSON.stringify(
-		r.lines.map((l) => [
-			l.name,
-			l.from?.code,
-			l.to?.code,
-			l.from?.viaTimetable?.departure?.date,
-			l.to?.viaTimetable?.arrival?.date
-		])
-	);
-
-/** 直通プールの全経路を候補駅で前後に切り、prefix / suffix をローカル生成する。 */
-function poolSegments(pool: Route[], x: StitchStation): { prefixes: Route[]; suffixes: Route[] } {
-	const prefixes: Route[] = [];
-	const suffixes: Route[] = [];
-	const seenP = new Set<string>();
-	const seenS = new Set<string>();
-	const target = stationKeyOf(x);
-	for (const route of pool) {
-		for (let li = 0; li < route.lines.length; li++) {
-			const line = route.lines[li];
-			if (isWalkLine(line)) continue;
-			const seq = lineSequence(line);
-			const idx = seq.findIndex((s) => s.key === target);
-			if (idx < 0) continue;
-			const before = route.lines.slice(0, li);
-			const after = route.lines.slice(li + 1);
-			const preLines = idx > 0 ? [...before, sliceLine(line, seq, 0, idx)] : before;
-			const pre = routeFromLines(preLines);
-			if (pre) {
-				const key = segmentSignature(pre);
-				if (!seenP.has(key)) {
-					seenP.add(key);
-					prefixes.push(pre);
-				}
-			}
-			const sufLines = idx < seq.length - 1 ? [sliceLine(line, seq, idx, seq.length - 1), ...after] : after;
-			const suf = routeFromLines(sufLines);
-			if (suf) {
-				const key = segmentSignature(suf);
-				if (!seenS.has(key)) {
-					seenS.add(key);
-					suffixes.push(suf);
-				}
-			}
-		}
-	}
-	return { prefixes, suffixes };
 }
 
 const numeric = (v: string | null | undefined) => {
@@ -742,29 +570,39 @@ function composeRoute(a: Route, b: Route): Route {
 
 async function stitchExtra(
 	query: RouteQuery,
-	pool: Route[],
+	upstreamRoutes: Route[],
 	realtime: boolean,
 	tMin: number,
 	fareTable: FareTable
 ): Promise<Route[]> {
 	const baseDate = query.date ?? jstNow().date;
 	const baseTime = query.time ?? jstNow().time;
-	if (!pool.length) return [];
+	if (!upstreamRoutes.length) return [];
 
-	// 1. 直通プールの最小不快度。分割合成ではこれを下回る候補だけを求める。
-	let threshold = Infinity;
-	for (const r of pool) threshold = Math.min(threshold, discomfort(r));
+	// 比較は同じ到着時刻の経路同士で行う。到着時刻ごとの最小不快度を管理する。
+	const arrivalMin = new Map<number, number>();
+	const arrivalKeyOf = (r: Route): number | null => {
+		const s = summarize(r);
+		return s.arrive == null ? null : after(tMin, s.arrive);
+	};
+	const updateArrivalMin = (r: Route, d: number) => {
+		const key = arrivalKeyOf(r);
+		if (key == null) return;
+		const prev = arrivalMin.get(key);
+		if (prev == null || d < prev) arrivalMin.set(key, d);
+	};
+	for (const r of upstreamRoutes) updateArrivalMin(r, discomfort(r));
 
 	// 2. 緩和グラフ下限で候補駅を篩い、下限の昇順に処理する
-	const earliest = pool
+	const earliest = upstreamRoutes
 		.map((r) => summarize(r).arrive)
 		.filter((v): v is string => !!v)
 		.map((v) => after(tMin, v))
 		.reduce((m, v) => Math.min(m, v), Infinity);
 	const maxStations = stitchStationLimit(Number.isFinite(earliest) ? earliest : 60);
-	const cands = stitchCandidates(pool, query, maxStations);
+	const cands = stitchCandidates(upstreamRoutes, query, maxStations);
 	if (!cands.length) return [];
-	const { adj, rev } = buildRelaxedGraph(pool);
+	const { adj, rev } = buildRelaxedGraph(upstreamRoutes);
 	const fromCosts = shortestCosts(adj, `c:${query.from}`);
 	const toCosts = shortestCosts(rev, `c:${query.to}`);
 	const ranked = cands
@@ -773,40 +611,80 @@ async function stitchExtra(
 			const a = fromCosts.get(key);
 			const b = toCosts.get(key);
 			const lower = a != null && b != null ? a + STITCH_TRANSFER_LB + b : null;
-			return { x, suffixLower: b ?? 0, lower, order: lower ?? Infinity };
+			return { x, lower, order: lower ?? Infinity };
 		})
-		.filter((c) => c.lower == null || c.lower < threshold)
 		.sort((a, b) => a.order - b.order);
 
 	const extra: Route[] = [];
 	const ridesOf = (r: Route) => r.lines.filter((l) => !isWalkLine(l)).length;
 
-	// 3. prefix / suffix は直通プールの路線を viaList の途中駅でも切り出して作る。
-	//    上流への追加リクエストは行わない。
-	for (const cand of ranked) {
-		if (cand.lower != null && cand.lower >= threshold) continue;
-		const { prefixes, suffixes } = poolSegments(pool, cand.x);
-		if (!prefixes.length || !suffixes.length) continue;
-		const suffixInfo = suffixes
-			.map((r) => ({ r, s: summarize(r) }))
-			.filter((v) => !!v.s.depart && !!v.s.arrive);
-		if (!suffixInfo.length) continue;
-
+	type PrefixOutcome = {
+		prefixRes: Awaited<ReturnType<typeof searchRoutes>> | null;
+		suffixPromise: Promise<Awaited<ReturnType<typeof searchRoutes>> | null> | null;
+	};
+	const buildArrivals = (prefixRes: Awaited<ReturnType<typeof searchRoutes>>) => {
 		const byArrival = new Map<string, Route>();
-		for (const r of prefixes) {
+		for (const r of prefixRes.routes) {
 			const arr = summarize(r).arrive;
 			if (!arr) continue;
 			const prev = byArrival.get(arr);
 			if (!prev || ridesOf(r) < ridesOf(prev)) byArrival.set(arr, r);
 		}
-		const arrivals = [...byArrival.entries()]
-			.map(([arr, prefix]) => ({ arr, prefix, d: discomfort(prefix) }))
-			.filter((p) => p.d + STITCH_TRANSFER_LB + cand.suffixLower < threshold)
+		return [...byArrival.entries()]
+			.map(([arr, prefix]) => ({ arr, prefix }))
 			.sort((a, b) => after(tMin, a.arr) - after(tMin, b.arr))
 			.slice(0, STITCH_MAX_ARRIVALS);
+	};
 
-		for (const { arr, prefix, d: prefixD } of arrivals) {
-			if (prefixD + STITCH_TRANSFER_LB + cand.suffixLower >= threshold) continue;
+	// 3. 候補駅ごとに prefix と suffix を上流へ再検索する。
+	//    上流の初期応答に無い接続を掘り起こすため、取得済み経路の切り出しだけでは置き換えない。
+	//    prefix は全候補並列。各 prefix が返ったらその候補駅からの suffix も並列で投げる。
+	const prefixOutcomes: PrefixOutcome[] = await Promise.all(
+		ranked.map(async (cand): Promise<PrefixOutcome> => {
+			const x = cand.x;
+			try {
+				const prefixRes = await searchRoutes(
+					{ ...query, to: x.code, toName: x.name, date: baseDate, time: baseTime, departureOrArrival: 0 },
+					realtime
+				);
+				const arrivals = buildArrivals(prefixRes);
+				let suffixPromise: PrefixOutcome['suffixPromise'] = null;
+				if (arrivals.length) {
+					const time = arrivals[0].arr.replace(':', '');
+					suffixPromise = searchRoutes(
+						{
+							...query,
+							from: x.code,
+							fromName: x.name,
+							date: baseDate,
+							time,
+							departureOrArrival: 0
+						},
+						realtime
+					).catch(() => null);
+				}
+				return { prefixRes, suffixPromise };
+			} catch {
+				return { prefixRes: null, suffixPromise: null };
+			}
+		})
+	);
+
+	for (const { prefixRes, suffixPromise } of prefixOutcomes) {
+		if (!prefixRes) continue;
+		seedFareCache(fareTable, prefixRes.routes);
+		const arrivals = buildArrivals(prefixRes);
+		if (!arrivals.length || !suffixPromise) continue;
+
+		const res = await suffixPromise;
+		if (!res) continue;
+		seedFareCache(fareTable, res.routes);
+		const suffixInfo = res.routes
+			.map((r) => ({ r, s: summarize(r) }))
+			.filter((v) => !!v.s.depart && !!v.s.arrive);
+		if (!suffixInfo.length) continue;
+
+		for (const { arr, prefix } of arrivals) {
 			const arrMin = after(tMin, arr);
 			const eligible = suffixInfo.filter((v) => after(tMin, v.s.depart) >= arrMin);
 			if (!eligible.length) continue;
@@ -816,14 +694,18 @@ async function stitchExtra(
 				if (after(tMin, e.s.arrive) !== bestArr) continue;
 				const composed = composeRoute(prefix, e.r);
 				const d = discomfort(composed);
-				if (d >= threshold) continue;
+				const arrKey = arrivalKeyOf(composed);
+				if (arrKey == null) continue;
+				// 同じ到着時刻の既存経路・採用済み合成経路とだけ比較する。
+				const limit = arrivalMin.get(arrKey) ?? Infinity;
+				if (d >= limit) continue;
 				try {
 					await resolveComposedFare(fareTable, composed, query, realtime, baseDate, baseTime);
 				} catch {
 					continue;
 				}
 				extra.push(composed);
-				if (d < threshold) threshold = d;
+				arrivalMin.set(arrKey, d);
 			}
 		}
 	}
@@ -840,10 +722,12 @@ function routeMetrics(r: Route) {
 	};
 }
 
-/** 既存経路のどれか1本に、不快度・速度・運賃のすべてで勝てない（同値含む）か。 */
+/** 同じ到着時刻の既存経路のどれか1本に、不快度・速度・運賃のすべてで勝てない（同値含む）か。 */
 function dominatedByExisting(r: Route, existing: Route[]): boolean {
 	const p = routeMetrics(r);
+	const arrive = summarize(r).arrive;
 	return existing.some((e) => {
+		if (summarize(e).arrive !== arrive) return false;
 		const q = routeMetrics(e);
 		return q.discomfort <= p.discomfort && q.duration <= p.duration && q.fare <= p.fare;
 	});
@@ -907,7 +791,7 @@ async function searchAggregate(
 	return aggregateFirsts(query, tMin, realtime, firsts);
 }
 
-/** 取得済みの上流応答を集約して、pool・others・arrival を返す。 */
+/** 取得済みの上流応答を集約して、routes・others・arrival を返す。 */
 export async function aggregateFirsts(
 	query: RouteQuery,
 	tMin: number,
@@ -919,7 +803,7 @@ export async function aggregateFirsts(
 	// 到着基準は「a までに着く」便しか返さないので、出発基準の結果も合わせて
 	// 遅い便（バスなど）まで一覧に出す。重複は署名で落とす。
 	const seen = new Set<string>();
-	const pool = firsts.flatMap((f) => f.routes).filter((r) => {
+	const routes = firsts.flatMap((f) => f.routes).filter((r) => {
 		// T より前に出発した便は候補にしない（もう乗れない）
 		const d = summarize(r).depart;
 		if (d == null || after(tMin, d) >= 720) return false;
@@ -933,7 +817,7 @@ export async function aggregateFirsts(
 	const fareTable = createFareTable();
 	seedFareCache(fareTable, firsts.flatMap((f) => f.routes));
 	// 仮: 乗換駅で分割探索して継ぎ足したルートを候補に加える
-	const extra = await stitchExtra(query, pool, realtime, tMin, fareTable).catch(() => [] as Route[]);
+	const extra = await stitchExtra(query, routes, realtime, tMin, fareTable).catch(() => [] as Route[]);
 	for (const r of extra) {
 		const d = summarize(r).depart;
 		if (d == null || after(tMin, d) >= 720) continue;
@@ -941,22 +825,22 @@ export async function aggregateFirsts(
 		if (seen.has(key)) continue;
 		// 既存のどの経路と比べても、不快度・速度（所要時間）・運賃のいずれかで
 		// 勝っている項目が無い提案は棄却する（既存経路のどれか1本に全項目で劣る・同等）。
-		if (dominatedByExisting(r, pool)) continue;
+		if (dominatedByExisting(r, routes)) continue;
 		seen.add(key);
-		pool.push(r);
+		routes.push(r);
 	}
 
-	const arrivals = pool.map((r) => summarize(r).arrive).filter((v): v is string => !!v);
+	const arrivals = routes.map((r) => summarize(r).arrive).filter((v): v is string => !!v);
 	if (!arrivals.length)
-		return { data: first, pool: first.routes, others: [] as Route[], arrival: null };
+		return { data: first, routes: first.routes, others: [] as Route[], arrival: null };
 
 	const arrival = arrivals.reduce((best, t) => (after(tMin, t) < after(tMin, best) ? t : best));
-	const final = pool.filter((r) => summarize(r).arrive === arrival);
+	const final = routes.filter((r) => summarize(r).arrive === arrival);
 
 	// 最短到着より遅い便（バスなど）は別枠で返す
-	const rest = pool
+	const rest = routes
 		.filter((r) => summarize(r).arrive !== arrival)
 		.sort((a, b) => after(tMin, summarize(a).arrive) - after(tMin, summarize(b).arrive));
 
-	return { data: { ...first, routes: final }, pool: final, arrival, others: rest };
+	return { data: { ...first, routes: final }, routes: final, arrival, others: rest };
 }
