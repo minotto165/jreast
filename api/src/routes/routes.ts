@@ -135,7 +135,10 @@ routes.get('/', async (c) => {
 
 			const ownPromise = fetchFirstsByOffset(query, realtime, ownOffsets);
 			const remotePromise = fetch(remoteUrl.toString()).then(async (r) => {
-				if (!r.ok) throw new Error(`fanout helper ${r.status}`);
+				if (!r.ok) {
+					const body = await r.text().catch(() => '');
+					throw new Error(`fanout helper ${r.status} url=${remoteUrl.pathname} body=${body.slice(0, 160)}`);
+				}
 				const json = (await r.json()) as { entries?: { off: number; res: RoutesResponse }[] };
 				if (!Array.isArray(json.entries)) throw new Error('fanout helper bad response');
 				return json.entries;
@@ -169,7 +172,7 @@ routes.get('/', async (c) => {
 			if (!firsts.length) throw new Error('no result');
 			const p1 = Math.round(performance.now() - tStart);
 			const remoteErr =
-				remoteSettled.status === 'rejected' ? String(remoteSettled.reason).slice(0, 80) : '';
+				remoteSettled.status === 'rejected' ? String(remoteSettled.reason).slice(0, 260) : '';
 			fanoutInfo = `own=${ownSettled.status} remote=${remoteSettled.status} missing=${missing.length} p1=${p1}${remoteErr ? ` err=${remoteErr}` : ''}`;
 			result = await searchRouteListWithFirsts(
 				query,
