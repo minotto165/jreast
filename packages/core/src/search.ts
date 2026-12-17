@@ -71,9 +71,9 @@ export type SearchOptions = {
 	/** 実験用: steps の代わりに使うオフセット（分）配列。最大10本 */
 	offsets?: number[];
 	/**
-	 * 実験用: true（既定）は先頭4本と残りの2ウェーブで検索し、
+	 * 実験用: true にすると先頭4本と残りの2ウェーブで検索し、
 	 * 第1ウェーブの応答に出た出発時刻のオフセットを第2ウェーブで省く。
-	 * false にすると従来どおり offsets を全部1ウェーブで並列に引く。
+	 * 既定 false は offsets を全部1ウェーブで並列に引く。
 	 */
 	adaptive?: boolean;
 	/** 画面が使う項目だけに間引く。既定 false */
@@ -118,7 +118,7 @@ export async function searchRouteList(
 		realtime,
 		offsets,
 		timing,
-		opts.adaptive ?? true
+		opts.adaptive ?? false
 	);
 	const tSearch = performance.now();
 
