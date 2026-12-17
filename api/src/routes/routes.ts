@@ -116,6 +116,7 @@ routes.get('/', async (c) => {
 		const adaptive = c.req.query('adaptive') === '1';
 		const fanout = c.req.query('fanout') === '1';
 		let result;
+		let fanoutInfo = '';
 
 		if (fanout && steps >= 2) {
 			const offsets = DEPARTURE_OFFSETS.slice(0, steps);
@@ -167,6 +168,9 @@ routes.get('/', async (c) => {
 			const firsts = offsets.map((off) => byOff.get(off)).filter((v): v is RoutesResponse => !!v);
 			if (!firsts.length) throw new Error('no result');
 			const p1 = Math.round(performance.now() - tStart);
+			const remoteErr =
+				remoteSettled.status === 'rejected' ? String(remoteSettled.reason).slice(0, 80) : '';
+			fanoutInfo = `own=${ownSettled.status} remote=${remoteSettled.status} missing=${missing.length} p1=${p1}${remoteErr ? ` err=${remoteErr}` : ''}`;
 			result = await searchRouteListWithFirsts(
 				query,
 				tMin,
@@ -183,6 +187,7 @@ routes.get('/', async (c) => {
 			const t = result.timings;
 			c.header('x-timing', `p1=${t.p1} p2=${t.p2} search=${t.search} attach=${t.attach} total=${t.total}`);
 		}
+		if (fanoutInfo) c.header('x-fanout', fanoutInfo);
 		return c.json({
 			engineVersion: result.engineVersion,
 			realtimeUpdatedTime: result.realtimeUpdatedTime,
