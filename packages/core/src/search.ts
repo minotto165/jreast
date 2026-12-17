@@ -10,7 +10,7 @@ import {
 import { summarize } from './route';
 import { discomfort, discomfortWeight } from './rank';
 import { slimRoute } from './slim';
-import type { Line, Point, Route } from './types';
+import type { Line, Point, Route, RoutesResponse } from './types';
 
 export const POINT_TYPES: PointType[] = ['station', 'busStop', 'poi', 'address'];
 
@@ -95,6 +95,36 @@ export type SearchResult = {
 	timings?: SearchTimings;
 };
 
+export type FirstEntry = { off: number; res: RoutesResponse };
+
+/**
+ * 指定したオフセットの上流検索だけを並列実行して、生の応答を返す。
+ * 2 Worker ファンアウト用（集約・分割探索は呼び出し側で1回だけ行う）。
+ */
+export async function fetchFirstsByOffset(
+	query: RouteQuery,
+	realtime: boolean,
+	offsets: readonly number[]
+): Promise<FirstEntry[]> {
+	const baseDate = query.date ?? jstNow().date;
+	const baseTime = query.time ?? jstNow().time;
+	const settled = await Promise.allSettled(
+		offsets.map(async (off) => {
+			const t = offsetDateTime(baseDate, baseTime, off);
+			const res = await searchRoutes({ ...query, date: t.date, time: t.time, departureOrArrival: 0 }, realtime);
+			return { off, res };
+		})
+	);
+	const entries: FirstEntry[] = [];
+	let lastError: unknown;
+	for (const r of settled) {
+		if (r.status === 'fulfilled') entries.push(r.value);
+		else lastError ??= r.reason;
+	}
+	if (!entries.length) throw lastError ?? new Error('no result');
+	return entries.sort((a, b) => a.off - b.off);
+}
+
 /**
  * 出発基準で steps 回（1分間隔）検索し、1つの一覧にまとめる。
  * 上流は1回の検索で「その時刻以降の代表数本」しか返さないため、
@@ -109,10 +139,9 @@ export async function searchRouteList(
 ): Promise<SearchResult> {
 	const steps = Math.min(Math.max(opts.offsets?.length ?? opts.steps ?? DEPARTURE_STEPS, 1), DEPARTURE_STEPS);
 	const offsets = opts.offsets ? opts.offsets.slice(0, steps) : DEPARTURE_OFFSETS.slice(0, steps);
-	const slim = opts.slim ?? false;
 	const tAll = performance.now();
 	const timing = { p1: 0, p2: 0 };
-	const { data, pool, others, arrival } = await searchAggregate(
+	const agg = await searchAggregate(
 		query,
 		tMin,
 		realtime,
@@ -120,8 +149,39 @@ export async function searchRouteList(
 		timing,
 		opts.adaptive ?? false
 	);
-	const tSearch = performance.now();
+	return packageResult(query, realtime, agg, timing, tAll, opts);
+}
 
+/**
+ * 取得済みの upstream 生応答（2 Worker ファンアウトの結果など）から、通常の検索結果を作る。
+ * 集約・分割探索は searchRouteList と完全に同じ処理を1回だけ実行する。
+ */
+export async function searchRouteListWithFirsts(
+	query: RouteQuery,
+	tMin: number,
+	realtime: boolean,
+	firsts: RoutesResponse[],
+	opts: SearchOptions = {},
+	meta?: { tStart?: number; p1?: number }
+): Promise<SearchResult> {
+	if (!firsts.length) throw new Error('no result');
+	const tAll = meta?.tStart ?? performance.now();
+	const timing = { p1: meta?.p1 ?? 0, p2: 0 };
+	const agg = await aggregateFirsts(query, tMin, realtime, firsts);
+	return packageResult(query, realtime, agg, timing, tAll, opts);
+}
+
+async function packageResult(
+	query: RouteQuery,
+	realtime: boolean,
+	agg: { data: RoutesResponse; pool: Route[]; others: Route[]; arrival: string | null },
+	timing: { p1: number; p2: number },
+	tAll: number,
+	opts: SearchOptions
+): Promise<SearchResult> {
+	const tSearch = performance.now();
+	const slim = opts.slim ?? false;
+	const { data, pool, others, arrival } = agg;
 	const routes = pool;
 	// 列車の現在位置（「○○に到着済み」チップ用）。取れなくても検索自体は返す。
 	if (realtime) {
@@ -844,6 +904,16 @@ async function searchAggregate(
 		timing.p1 = Math.round(performance.now() - tStart);
 		if (!firsts.length) throw lastError ?? new Error('no result');
 	}
+	return aggregateFirsts(query, tMin, realtime, firsts);
+}
+
+/** 取得済みの上流応答を集約して、pool・others・arrival を返す。 */
+export async function aggregateFirsts(
+	query: RouteQuery,
+	tMin: number,
+	realtime: boolean,
+	firsts: RoutesResponse[]
+) {
 	const first = firsts[0];
 
 	// 到着基準は「a までに着く」便しか返さないので、出発基準の結果も合わせて
