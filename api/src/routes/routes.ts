@@ -15,6 +15,7 @@ const clip = (v: string | null) => (v ?? '').trim().slice(0, 40);
  *  - steps=1     並列本数を1（上流1回）に減らす
  *  - slim=1      画面が使う項目だけに間引く
  *  - realtime=1  現在位置（「到着済み」）を付与
+ *  - adaptive=0  従来の1ウェーブ10並列に戻す（比較・非常用）
  */
 export const routes = new Hono();
 
@@ -51,7 +52,8 @@ routes.get('/', async (c) => {
 		const timings = c.req.query('timings') === '1';
 		const steps = Math.min(Math.max(Number(c.req.query('steps') ?? 10) || 10, 1), 10);
 		const slim = c.req.query('slim') === '1';
-		const result = await searchRouteList(query, tMin, realtime, { steps, slim, timings });
+		const adaptive = c.req.query('adaptive') !== '0';
+		const result = await searchRouteList(query, tMin, realtime, { steps, slim, timings, adaptive });
 		if (timings && result.timings) {
 			const t = result.timings;
 			c.header('x-timing', `p1=${t.p1} p2=${t.p2} search=${t.search} attach=${t.attach} total=${t.total}`);
