@@ -59,6 +59,7 @@ const readCommon = (get: (key: string) => string | undefined): CommonInput | { e
  * 出発時刻を1分間隔で10本並列に引いて候補を広げる。以下は任意。
  *  - steps=1     並列本数を1（上流1回）に減らす
  *  - slim=1      画面が使う項目だけに間引く
+ *  - full=1      意味のある経路への絞り込みを行わず全件返す（既定は絞る）
  *  - realtime=1  現在位置（「到着済み」）を付与
  *  - adaptive=1  先頭4本＋残り6本の2ウェーブ＋既出offset省略（実験用）
  */
@@ -110,8 +111,9 @@ routes.get('/', async (c) => {
 		const timings = c.req.query('timings') === '1';
 		const steps = Math.min(Math.max(Number(c.req.query('steps') ?? 10) || 10, 1), 10);
 		const slim = c.req.query('slim') === '1';
+		const full = c.req.query('full') === '1';
 		const adaptive = c.req.query('adaptive') === '1';
-		const result = await searchRouteList(query, tMin, realtime, { steps, slim, timings, adaptive });
+		const result = await searchRouteList(query, tMin, realtime, { steps, slim, full, timings, adaptive });
 
 		if (timings && result.timings) {
 			const t = result.timings;

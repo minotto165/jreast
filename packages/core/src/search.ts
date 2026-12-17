@@ -78,6 +78,8 @@ export type SearchOptions = {
 	adaptive?: boolean;
 	/** 画面が使う項目だけに間引く。既定 false */
 	slim?: boolean;
+	/** true のとき意味のある経路への絞り込みを行わず全件返す。既定 false */
+	full?: boolean;
 	timings?: boolean;
 };
 
@@ -181,7 +183,11 @@ async function packageResult(
 ): Promise<SearchResult> {
 	const tSearch = performance.now();
 	const slim = opts.slim ?? false;
-	const { data, routes, others, arrival } = agg;
+	const { data, routes: allRoutes, others: allOthers, arrival } = agg;
+	// full=1 のときは削らずに全件返す。既定では同じ到着時刻の中で
+	// 早さ・楽さ・安さのいずれかで唯一最良のルートだけを返す。
+	const routes = opts.full ? allRoutes : meaningfulRoutes(allRoutes);
+	const others = opts.full ? allOthers : meaningfulRoutes(allOthers);
 	// 列車の現在位置（「○○に到着済み」チップ用）。取れなくても検索自体は返す。
 	if (realtime) {
 		await attachTripPositions([...routes, ...others], data.engineVersion).catch(() => {});
@@ -731,6 +737,50 @@ function dominatedByExisting(r: Route, existing: Route[]): boolean {
 		const q = routeMetrics(e);
 		return q.discomfort <= p.discomfort && q.duration <= p.duration && q.fare <= p.fare;
 	});
+}
+
+/** 同じ到着時刻の中で、早さ・楽さ・安さのいずれかで唯一最良のルートだけを残す。 */
+function meaningfulRoutes(list: Route[]): Route[] {
+	const groups = new Map<string | null, Array<{ r: Route; duration: number; discomfort: number; fare: number }>>();
+	for (const r of list) {
+		const arrive = summarize(r).arrive;
+		const g = groups.get(arrive) ?? [];
+		const m = routeMetrics(r);
+		g.push({ r, duration: m.duration, discomfort: m.discomfort, fare: m.fare });
+		groups.set(arrive, g);
+	}
+	const kept = new Set<Route>();
+	for (const g of groups.values()) {
+		if (g.length <= 1) {
+			for (const p of g) kept.add(p.r);
+			continue;
+		}
+		const winner = (pick: (p: (typeof g)[number]) => number): Route | null => {
+			let best = Infinity;
+			let count = 0;
+			let winner: Route | null = null;
+			for (const p of g) {
+				const v = pick(p);
+				if (!Number.isFinite(v)) continue;
+				if (v < best) {
+					best = v;
+					count = 1;
+					winner = p.r;
+				} else if (v === best) {
+					count++;
+				}
+			}
+			return count === 1 ? winner : null;
+		};
+		for (const r of [
+			winner((p) => p.duration),
+			winner((p) => p.discomfort),
+			winner((p) => p.fare)
+		]) {
+			if (r) kept.add(r);
+		}
+	}
+	return list.filter((r) => kept.has(r));
 }
 
 async function searchAggregate(

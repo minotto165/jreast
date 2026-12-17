@@ -30,6 +30,8 @@ export const GET: RequestHandler = async ({ url }) => {
 
 	// `realtime=1` で遅延を反映した経路を引く（既定はオフ）
 	const realtime = url.searchParams.get('realtime') === '1';
+	// `full=1` で意味のある経路への絞り込みを行わず全件返す
+	const full = url.searchParams.get('full') === '1';
 	const clip = (v: string | null) => (v ?? '').trim().slice(0, 40);
 	const hhmm = time ?? jstNow().time;
 	const tMin = toMin(`${hhmm.slice(0, 2)}:${hhmm.slice(2)}`);
@@ -49,6 +51,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	try {
 		const result = await searchRouteList(query, tMin, realtime, {
 			slim: true,
+			full,
 			timings: true
 		});
 		const t = result.timings;
